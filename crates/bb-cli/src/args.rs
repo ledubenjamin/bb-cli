@@ -442,7 +442,7 @@ pub enum PrCommand {
         #[arg(long)]
         undo: bool,
     },
-    /// Merge a pull request and wait for asynchronous merge completion.
+    /// Merge a pull request and wait for it to reach MERGED by default.
     Merge(PrMergeArgs),
     /// Approve a pull request or submit a review comment.
     Review(PrReviewArgs),
@@ -592,7 +592,10 @@ pub struct PrMergeArgs {
     pub delete_branch: bool,
     #[arg(long)]
     pub message: Option<String>,
-    /// Maximum merge wait in seconds.
+    /// Return on acceptance, reading the PR once for its current queue membership.
+    #[arg(long)]
+    pub no_wait: bool,
+    /// Maximum merge wait in seconds (0 waits indefinitely).
     #[arg(long, default_value_t = 300, value_parser = clap::value_parser!(u64).range(..=31_536_000))]
     pub timeout: u64,
 }

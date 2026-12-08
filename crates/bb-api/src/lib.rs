@@ -19,6 +19,7 @@ mod client;
 mod download;
 mod error;
 mod ids;
+mod merge;
 pub mod models;
 mod pagination;
 pub mod requests;
@@ -33,3 +34,5 @@ pub use download::{ByteRange, LogResponse};
 pub use error::Error;
 #[doc(inline)]
 pub use ids::{BranchName, CommentId, ProjectKey, PullRequestId, RepoRef, TaskId, Workspace};
+#[doc(inline)]
+pub use merge::{MergeSubmission, MergeTask, MergeTaskStatus};

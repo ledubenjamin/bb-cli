@@ -16,6 +16,9 @@ use wiremock::{
     matchers::{body_json, header, method, path, query_param},
 };
 
+#[path = "cli/merge.rs"]
+mod merge;
+
 struct Fixture {
     directory: TempDir,
     server: MockServer,

@@ -73,15 +73,40 @@ impl Transport {
                     .unwrap_or("API request failed")
                     .to_owned()
             });
-        let message = if let Some(token) = &self.token {
-            message.replace(token.expose_secret(), "[REDACTED]")
-        } else {
-            message
-        };
+        let message = self.redact(message);
         Error::http(
             status.as_u16(),
             format!("Bitbucket returned {}: {message}", status.as_u16()),
         )
+    }
+
+    pub(crate) fn redact(&self, message: String) -> String {
+        match &self.token {
+            Some(token) => message.replace(token.expose_secret(), "[REDACTED]"),
+            None => message,
+        }
+    }
+
+    pub(crate) fn decode_json<T: serde::de::DeserializeOwned>(
+        &self,
+        bytes: &[u8],
+    ) -> Result<T, Error> {
+        serde_json::from_slice(bytes).map_err(|source| {
+            // Serde data errors can quote rejected values in their source chain.
+            if self
+                .token
+                .as_ref()
+                .is_some_and(|token| source.to_string().contains(token.expose_secret()))
+            {
+                Error::api(format!(
+                    "invalid JSON response at line {} column {}",
+                    source.line(),
+                    source.column()
+                ))
+            } else {
+                source.into()
+            }
+        })
     }
 
     /// Serializes no data here: retries share immutable request bytes.

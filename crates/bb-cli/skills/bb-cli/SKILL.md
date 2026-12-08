@@ -51,6 +51,10 @@ text instead of interpolating it through a shell. Add `--yes` only when the user
 has authorized the destructive operation it confirms. A skill does not grant
 permission to publish, merge, delete, or communicate beyond the user's request.
 
+`bb pr merge` waits for a verified `MERGED` PR. A queued timeout returns the PR
+on stdout with exit 8. Select `number,state,isInMergeQueue,queueRank,queueStatus`.
+`--no-wait` can exit 0 on acceptance. Check `mergeStatus` for the observed outcome.
+
 ## Pipelines and logs
 
 ```sh

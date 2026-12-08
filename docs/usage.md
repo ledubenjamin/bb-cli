@@ -107,6 +107,7 @@ bb pr task create 42 -R acme/widgets --body "Cover the timeout path"
 bb pr checks 42 -R acme/widgets --watch --timeout 300 --json key,state
 bb pr merge 42 -R acme/widgets --strategy rebase_merge --dry-run --json '*'
 bb pr merge 42 -R acme/widgets --squash --delete-branch --yes --json number,state
+bb pr merge 42 -R acme/widgets --no-wait --json number,state,isInMergeQueue,mergeStatus
 
 bb branch protect add -R acme/widgets --pattern main \
   --kind require-approvals-to-merge --value 2 --dry-run --json '*'
@@ -132,7 +133,11 @@ bb variable list -R acme/widgets --deployment production --json key,secured
 | `rebase_fast_forward` | — | Rebase the source commits and fast-forward to the new tip. |
 | `rebase_merge` | — | Rebase the source commits and create a merge commit. |
 
-`run watch` always waits; `workflow run --watch` and checks' `--watch` opt into waiting. A timeout returns the latest available state with exit code 8. `--fail-fast` stops waiting after a failed check or pipeline step. A merge waits for asynchronous task completion and verifies the PR is actually `MERGED`; timeout or cancellation does not imply the server cancelled it.
+`run watch` always waits; `workflow run --watch` and checks' `--watch` opt into waiting. A timeout returns the latest available state with exit code 8. `--fail-fast` stops waiting after a failed check or pipeline step.
+
+`bb pr merge` submits the merge once and waits up to 300 seconds for a verified `MERGED` PR. Use `--timeout 0` to wait indefinitely. If the PR is still in a merge queue at the deadline, the command prints the last queue observation and exits with 8. Select `--json number,state,isInMergeQueue,queueRank,queueStatus` to read its one-based rank and native queue status. If the PR leaves the queue without merging, the command exits with 1 and prints Bitbucket's reason.
+
+`--no-wait` returns 0 when Bitbucket accepts an asynchronous request. It reads the PR once for its current state. A queued PR has `state: OPEN`, `isInMergeQueue: true`, and `mergeStatus: queued`. An accepted request without confirmed queue membership has `mergeStatus: accepted`. A synchronous merge still returns the verified PR. After a timeout or Ctrl+C, use `bb pr view` to check the PR before retrying. The remote operation may continue.
 
 Git checkout/rebase require a clean working tree and a matching Bitbucket remote. Checkout fetches forks without embedding tokens in URLs, creates `pr/NUMBER` by default, and refuses to overwrite an existing branch. Rebase leaves conflicts for `git rebase --continue` / `--abort` and never pushes. The CLI never force-pushes.
 
