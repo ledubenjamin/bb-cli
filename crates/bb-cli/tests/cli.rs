@@ -611,6 +611,147 @@ async fn pr_list_normalizes_states_and_embeds_jq() -> Result<()> {
     Ok(())
 }
 
+const MERGE_STRATEGIES: [&str; 6] = [
+    "merge_commit",
+    "squash",
+    "fast_forward",
+    "squash_fast_forward",
+    "rebase_fast_forward",
+    "rebase_merge",
+];
+
+async fn check_merge_strategy(flags: &[&str], expected_strategy: Option<&str>) -> Result<()> {
+    let fixture = Fixture::new().await?;
+    let mut args = vec![
+        "pr",
+        "merge",
+        "7",
+        "-R",
+        "acme/widgets",
+        "--delete-branch",
+        "--yes",
+        "--message",
+        "Ship it",
+        "--json",
+        "*",
+    ];
+    args.extend_from_slice(flags);
+    let mut body = json!({"close_source_branch": true, "message": "Ship it"});
+    if let Some(strategy) = expected_strategy {
+        body["merge_strategy"] = json!(strategy);
+    }
+
+    let mut dry_args = args.clone();
+    dry_args.push("--dry-run");
+    let plan = data(&fixture.run(&dry_args).await?, 0)?;
+    assert_eq!(plan["actions"][0]["body"], body, "{flags:?}");
+    fixture.no_requests().await?;
+
+    Mock::given(method("POST"))
+        .and(path("/2.0/repositories/acme/widgets/pullrequests/7/merge"))
+        .and(body_json(body))
+        .respond_with(ResponseTemplate::new(200).set_body_json(pull_request("MERGED")))
+        .expect(1)
+        .mount(&fixture.server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/2.0/repositories/acme/widgets/pullrequests/7"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(pull_request("MERGED")))
+        .mount(&fixture.server)
+        .await;
+    let merged = data(&fixture.run(&args).await?, 0)?;
+    assert_eq!(merged["state"], "MERGED", "{flags:?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn merge_strategy_names_match_the_dry_run_and_post_body() -> Result<()> {
+    for strategy in MERGE_STRATEGIES {
+        check_merge_strategy(&["--strategy", strategy], Some(strategy)).await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn merge_strategy_shorthands_and_server_default_preserve_their_payloads() -> Result<()> {
+    for (flag, strategy) in [
+        ("--merge", "merge_commit"),
+        ("--squash", "squash"),
+        ("--ff-only", "fast_forward"),
+    ] {
+        check_merge_strategy(&[flag], Some(strategy)).await?;
+    }
+    check_merge_strategy(&[], None).await
+}
+
+#[tokio::test]
+async fn merge_strategy_options_conflict_before_resolving_the_pr() -> Result<()> {
+    let fixture = Fixture::new().await?;
+    let choices: &[&[&str]] = &[
+        &["--strategy", "squash"],
+        &["--merge"],
+        &["--squash"],
+        &["--ff-only"],
+    ];
+    for (i, first) in choices.iter().enumerate() {
+        for second in &choices[i + 1..] {
+            let mut args = vec![
+                "pr",
+                "merge",
+                "feature/checks",
+                "-R",
+                "acme/widgets",
+                "--json",
+                "*",
+            ];
+            args.extend_from_slice(first);
+            args.extend_from_slice(second);
+            let output = fixture.run(&args).await?;
+            assert_eq!(output.status.code(), Some(1), "{args:?}");
+            let error: Value = serde_json::from_slice(&output.stderr)?;
+            assert_eq!(error["error"]["code"], "invalid_arguments", "{args:?}");
+            let message = error["error"]["message"]
+                .as_str()
+                .context("missing conflict message")?;
+            assert!(
+                message.contains(first[0]) && message.contains(second[0]),
+                "{message}"
+            );
+        }
+    }
+    fixture.no_requests().await
+}
+
+#[tokio::test]
+async fn merge_strategy_values_are_discoverable_and_unknown_input_is_rejected() -> Result<()> {
+    let fixture = Fixture::new().await?;
+    let schema = data(&fixture.run(&["schema", "pr", "merge"]).await?, 0)?;
+    let strategy = schema["arguments"]
+        .as_array()
+        .context("missing arguments")?
+        .iter()
+        .find(|arg| arg["long"] == "strategy")
+        .context("missing --strategy")?;
+    assert_eq!(strategy["values"], json!(MERGE_STRATEGIES));
+
+    let output = fixture
+        .run(&["pr", "merge", "7", "--strategy", "unknown"])
+        .await?;
+    assert_eq!(output.status.code(), Some(1));
+    let error = String::from_utf8_lossy(&output.stderr);
+    let words: Vec<_> = error
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        .collect();
+    for value in MERGE_STRATEGIES {
+        assert!(words.contains(&value), "{error}");
+    }
+
+    let rebase = fixture.run(&["pr", "merge", "7", "--rebase"]).await?;
+    assert_eq!(rebase.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&rebase.stderr).contains("unexpected argument '--rebase'"));
+    fixture.no_requests().await
+}
+
 #[tokio::test]
 async fn inline_comments_send_exact_cloud_coordinates() -> Result<()> {
     let fixture = Fixture::new().await?;

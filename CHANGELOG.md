@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- `bb pr merge --strategy NAME` accepts all six Bitbucket Cloud merge strategies,
+  including `squash_fast_forward`, `rebase_fast_forward`, and `rebase_merge`.
+
 ## [0.1.3] - 2026-11-10
 
 First release from the public repository's new history. This entry describes

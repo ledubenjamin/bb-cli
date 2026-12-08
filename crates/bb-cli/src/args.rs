@@ -555,6 +555,18 @@ pub struct PrCloseArgs {
     pub delete_branch: bool,
 }
 
+#[derive(Debug, Clone, Copy, ValueEnum, serde::Serialize)]
+#[value(rename_all = "snake_case")]
+#[serde(rename_all = "snake_case")]
+pub enum MergeStrategy {
+    MergeCommit,
+    Squash,
+    FastForward,
+    SquashFastForward,
+    RebaseFastForward,
+    RebaseMerge,
+}
+
 #[derive(Debug, Args)]
 #[expect(
     clippy::struct_excessive_bools,
@@ -563,12 +575,18 @@ pub struct PrCloseArgs {
 pub struct PrMergeArgs {
     #[command(flatten)]
     pub pr: PrTarget,
+    /// Select a Bitbucket merge strategy. Omit all strategy options to use the server default.
+    #[arg(long, value_enum, value_name = "NAME", conflicts_with_all = ["merge", "squash", "ff_only"])]
+    strategy: Option<MergeStrategy>,
+    /// Create a merge commit.
     #[arg(long, conflicts_with_all = ["squash", "ff_only"])]
-    pub merge: bool,
+    merge: bool,
+    /// Combine the source commits into one commit.
     #[arg(long, conflicts_with = "ff_only")]
-    pub squash: bool,
+    squash: bool,
+    /// Require a fast-forward to the source tip.
     #[arg(long)]
-    pub ff_only: bool,
+    ff_only: bool,
     #[arg(long)]
     pub delete_branch: bool,
     #[arg(long)]
@@ -576,6 +594,20 @@ pub struct PrMergeArgs {
     /// Maximum merge wait in seconds.
     #[arg(long, default_value_t = 300, value_parser = clap::value_parser!(u64).range(..=31_536_000))]
     pub timeout: u64,
+}
+
+impl PrMergeArgs {
+    pub fn selected_strategy(&self) -> Option<MergeStrategy> {
+        if self.merge {
+            Some(MergeStrategy::MergeCommit)
+        } else if self.squash {
+            Some(MergeStrategy::Squash)
+        } else if self.ff_only {
+            Some(MergeStrategy::FastForward)
+        } else {
+            self.strategy
+        }
+    }
 }
 
 #[derive(Debug, Args)]

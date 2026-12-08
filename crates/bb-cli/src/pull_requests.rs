@@ -492,21 +492,15 @@ async fn close(app: &App<'_>, args: &PrCloseArgs) -> Result<Outcome> {
 async fn merge(app: &App<'_>, args: &PrMergeArgs) -> Result<Outcome> {
     let PrMergeArgs {
         pr,
-        merge,
-        squash,
-        ff_only,
         delete_branch,
         message,
         timeout,
+        ..
     } = args;
     let (repo, id) = target(app, pr).await?;
     let mut payload = json!({"close_source_branch":delete_branch});
-    if *merge {
-        payload["merge_strategy"] = json!("merge_commit");
-    } else if *squash {
-        payload["merge_strategy"] = json!("squash");
-    } else if *ff_only {
-        payload["merge_strategy"] = json!("fast_forward");
+    if let Some(strategy) = args.selected_strategy() {
+        payload["merge_strategy"] = json!(strategy);
     }
     if let Some(message) = message {
         payload["message"] = json!(message);
