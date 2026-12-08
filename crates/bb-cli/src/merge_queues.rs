@@ -1,4 +1,4 @@
-use anyhow::{Result, bail};
+use anyhow::{Result, bail, ensure};
 use bb_api::{
     BranchName, Client, Method, PullRequestId, RepoRef,
     merge_queues::{MergeQueue, MergeQueueEntry, MergeQueueId},
@@ -156,6 +156,10 @@ async fn destination_queue(
     id: PullRequestId,
 ) -> Result<MergeQueue> {
     let pr = client.pull_request(repo, id).await?;
+    ensure!(
+        pr.id == id.get(),
+        "Bitbucket returned a different pull request while resolving the destination queue"
+    );
     let branch = pr.destination.branch.name.parse()?;
     matching_queue(client, repo, Some(&branch), None).await
 }

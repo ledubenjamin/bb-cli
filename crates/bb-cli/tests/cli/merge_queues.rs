@@ -262,6 +262,29 @@ async fn add_requires_one_active_destination_queue_before_submitting() -> Result
 }
 
 #[tokio::test]
+async fn a_mismatched_pull_request_cannot_select_the_queue_for_a_write() -> Result<()> {
+    let fixture = Fixture::new().await?;
+    let mut other = pull_request("OPEN");
+    other["id"] = json!(8);
+    Mock::given(method("GET"))
+        .and(path(PR))
+        .respond_with(ResponseTemplate::new(200).set_body_json(other))
+        .expect(2)
+        .mount(&fixture.server)
+        .await;
+    for verb in ["add", "remove"] {
+        let result = fixture
+            .run(&["queue", verb, "7", "-R", REPO, "--yes"])
+            .await?;
+        assert_eq!(result.status.code(), Some(1));
+        assert!(String::from_utf8(result.stderr)?.contains("different pull request"));
+    }
+    let requests = fixture.server.received_requests().await.unwrap_or_default();
+    assert_eq!(requests.len(), 2);
+    Ok(())
+}
+
+#[tokio::test]
 async fn add_previews_and_submits_the_selected_merge_once() -> Result<()> {
     use std::sync::{
         Arc,
