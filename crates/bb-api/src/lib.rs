@@ -21,6 +21,7 @@ mod error;
 mod ids;
 mod merge;
 pub mod merge_queues;
+pub mod mergeability;
 pub mod models;
 mod pagination;
 pub mod requests;

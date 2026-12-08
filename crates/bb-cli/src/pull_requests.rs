@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 use std::time::Duration;
 
 mod merge;
+pub(crate) mod mergeability;
 
 async fn target(app: &App<'_>, pr: &PrTarget) -> Result<(RepoRef, PullRequestId)> {
     resolve_target(app, pr.target.as_deref()).await
@@ -129,6 +130,11 @@ pub async fn execute(app: &App<'_>, command: &PrCommand) -> Result<Outcome> {
                 .unwrap_or(repo);
             checks(app, &source, &pr.source.commit.hash, watch).await
         }
+        PrCommand::Mergeable {
+            pr,
+            watch,
+            skip_expensive_checks,
+        } => mergeability::run(app, pr, watch, *skip_expensive_checks).await,
         PrCommand::Status => status(app).await,
     }
 }
@@ -551,8 +557,14 @@ pub(crate) async fn submit_merge(
             .await?;
     }
     let client = app.client().await?;
-    let submission = client.merge_pull_request(repo, id, &payload).await?;
-    merge::finish(client, repo, id, submission, no_wait, timeout).await
+    let result = match client.merge_pull_request(repo, id, &payload).await {
+        Ok(submission) => merge::finish(client, repo, id, submission, no_wait, timeout).await,
+        Err(error) => Err(error.into()),
+    };
+    match result {
+        Ok(outcome) => Ok(outcome),
+        Err(error) => Err(mergeability::explain_refusal(app, repo, id, error).await),
+    }
 }
 
 async fn review(app: &App<'_>, args: &PrReviewArgs) -> Result<Outcome> {

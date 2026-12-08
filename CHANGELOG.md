@@ -13,6 +13,9 @@
 - List merge queues and their members with `bb queue list` and `bb queue view`.
   Add a pull request to its destination queue or request its removal with
   `bb queue add` and `bb queue remove`.
+- Add `bb pr mergeable` to report merge blockers, advisory checks, and queue
+  state, with JSON output, watching, and optional expensive-check exclusions.
+- Include available blockers when Bitbucket refuses a pull request merge.
 
 ## [0.1.3] - 2026-11-10
 

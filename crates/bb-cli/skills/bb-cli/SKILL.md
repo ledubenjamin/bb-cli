@@ -41,9 +41,15 @@ inject `BB_TOKEN`; there is no plaintext credential fallback.
 bb pr list -R acme/widgets --non-interactive --json number,title,headRefName
 bb schema pr view
 bb pr view 42 -R acme/widgets --non-interactive --json number,title,body,files,checks
+bb pr mergeable 42 -R acme/widgets --json type,status,blocking,kind,reason,isQueued
 bb schema pr create
 bb pr create -R acme/widgets --head feature/checks --base main --title "Improve checks" --body-file description.md --dry-run --json '*'
 ```
+
+Use `pr checks` for head-commit builds and `pr mergeable` for merge blockers.
+Read the check array on exit 1 (confirmed blocker) or 8 (queued or undetermined).
+Advisory failures can return 0. Bitbucket can discover further blockers during
+the actual merge. `--skip-expensive-checks` gives partial coverage.
 
 Replace example repositories and IDs with the task's actual values. Put multiline
 descriptions and comments in a UTF-8 file and use `--body-file`; preserve literal
