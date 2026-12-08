@@ -53,6 +53,25 @@ fn screen(terminal: &TestTerminal<TestBackend>) -> String {
 }
 
 #[test]
+fn explore_uses_the_literal_repository_name_for_pipeline_and_queue_reads() -> Result<()> {
+    let mut state = browser()?;
+    let name = "acme/tools.git";
+    let pipelines = state.open_repository(name.to_owned());
+    assert!(matches!(pipelines.as_slice(), [Request::Page {
+        resource: service::Resource::Runs(repository), ..
+    }] if repository == name));
+    let queues = key(&mut state, KeyCode::Char('v'));
+    assert!(matches!(queues.as_slice(), [Request::Review {
+        repository, page: review::ReviewPage::Queues
+    }] if repository.to_string() == name));
+    assert!(
+        state.repository_ref("another/tools.git").is_err(),
+        "accepted a repository from another workspace"
+    );
+    Ok(())
+}
+
+#[test]
 fn partial_queue_pipelines_keep_their_build_number_and_available_status() -> Result<()> {
     use super::review::{Entry, QueueRunId};
 

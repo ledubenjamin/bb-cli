@@ -34,6 +34,20 @@ fn repository_and_identifier_validation() -> Result {
     ] {
         assert_eq!(input.parse::<RepoRef>()?, expected);
     }
+    assert_eq!(
+        RepoRef::from_full_name("acme/widgets.git")?.slug(),
+        "widgets.git"
+    );
+    assert_eq!("acme/widgets.git".parse::<RepoRef>()?, expected);
+    for clone_url in [
+        "https://bitbucket.org/acme/widgets.git",
+        "git@bitbucket.org:acme/widgets.git",
+    ] {
+        assert!(
+            RepoRef::from_full_name(clone_url).is_err(),
+            "accepted clone URL {clone_url}"
+        );
+    }
     for input in [
         "a",
         "a/b/c",

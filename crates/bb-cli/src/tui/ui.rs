@@ -161,7 +161,7 @@ pub fn draw(frame: &mut Frame<'_>, state: &State, view: &mut View, active: usize
         {
             " ↑↓ Scroll  Esc PR list  v View  ? Help\n ←→ Pane  r Refresh checks  q Quit"
         } else if state.focus == Focus::Runs && state.reviews.page.is_some() {
-            " v View  Enter Open  Esc Back  ? Help\n ↑↓ Scroll  ←→ Pane  r Refresh  q Quit"
+            " v View  Enter Open  Esc Back  ? Help\n ↑↓ Select  ←→ Pane  r Refresh  q Quit"
         } else if state.focus == Focus::Runs {
             " ↑↓ Select  v View  Enter Inspect  F Filter  ? Help\n Ctrl+P Quick open  * Favorite  L Search logs  w Workspace  q Quit"
         } else {

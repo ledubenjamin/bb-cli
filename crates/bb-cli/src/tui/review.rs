@@ -45,8 +45,10 @@ impl ReviewPage {
 
     pub fn scope(self) -> &'static str {
         match self {
-            Self::Queues => "read:repository:bitbucket",
-            Self::Entries(_) | Self::PullRequests | Self::Checks(_) => "read:pullrequest:bitbucket",
+            Self::Queues => "read:repository:bitbucket (API token) or repository (OAuth)",
+            Self::Entries(_) | Self::PullRequests | Self::Checks(_) => {
+                "read:pullrequest:bitbucket (API token) or pullrequest (OAuth)"
+            }
         }
     }
 }
@@ -306,17 +308,14 @@ impl State {
     }
 
     pub(super) fn repository_ref(&self, name: &str) -> Result<RepoRef> {
-        let repo: RepoRef = name.parse()?;
+        let repo = RepoRef::from_full_name(name)?;
         // A workspace selected by UUID still returns slug-qualified repository names.
         let workspace_matches = repo
             .workspace()
             .as_str()
             .eq_ignore_ascii_case(&self.workspace)
             || self.workspace.parse::<Uuid>().is_ok();
-        anyhow::ensure!(
-            workspace_matches && repo.to_string() == name,
-            "Invalid repository in this workspace"
-        );
+        anyhow::ensure!(workspace_matches, "Invalid repository in this workspace");
         Ok(repo)
     }
 

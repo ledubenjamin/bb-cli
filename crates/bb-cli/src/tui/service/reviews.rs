@@ -128,7 +128,7 @@ impl Source<'_> {
             Err(error) => {
                 let error = if error.is_forbidden() {
                     anyhow::Error::new(error).context(format!(
-                        "Access denied · {} and repository access required",
+                        "Access denied · {} required, with access to this repository",
                         self.page.scope()
                     ))
                 } else {
@@ -184,7 +184,7 @@ pub(super) async fn queue_run(
     };
     let mut snapshots = vec![(EntityKind::Runs, key.clone())];
     if let QueueRunId::Uuid(uuid) = id {
-        // Existing inspector snapshots retain Bitbucket's original UUID spelling.
+        // Inspector snapshots use the server's original spelling, which may be unbraced.
         snapshots.push((EntityKind::Runs, format!("{repo}:{uuid}")));
     }
     snapshots.extend([
