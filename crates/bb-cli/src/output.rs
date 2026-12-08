@@ -35,6 +35,8 @@ pub enum Kind {
     LogMatch,
     Favorite,
     Skill,
+    MergeQueue,
+    QueueEntry,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -436,6 +438,8 @@ pub fn schema(kind: Kind) -> Value {
         Kind::Restriction => schema_for!(models::Restriction),
         Kind::Permission => schema_for!(models::Permission),
         Kind::Run => schema_for!(RunView),
+        Kind::MergeQueue => schema_for!(bb_api::merge_queues::MergeQueue),
+        Kind::QueueEntry => schema_for!(crate::merge_queues::QueueEntryView),
         Kind::LogMatch => schema_for!(crate::log_cache::LogMatch),
         Kind::Favorite => schema_for!(crate::favorites::FavoriteView),
         Kind::Skill => schema_for!(crate::skills::SkillView),
@@ -593,6 +597,15 @@ fn render_sync(outcome: Outcome, json_fields: Option<&str>, jq: Option<&str>) ->
                 Kind::Branch => &["name", "target"],
                 Kind::Check => &["key", "state", "name", "url"],
                 Kind::Run => &["number", "status", "conclusion", "uuid"],
+                Kind::MergeQueue => &["name", "state", "uuid"],
+                Kind::QueueEntry => &[
+                    "rank",
+                    "status",
+                    "/pullRequest/number",
+                    "/pullRequest/title",
+                    "/run/number",
+                    "/run/uuid",
+                ],
                 Kind::Project => &["key", "name", "description"],
                 Kind::Variable => &["key", "secured", "value"],
                 Kind::Webhook => &["uuid", "active", "url", "events"],
@@ -610,7 +623,12 @@ fn render_sync(outcome: Outcome, json_fields: Option<&str>, jq: Option<&str>) ->
                     "{}",
                     columns
                         .iter()
-                        .map(|key| cell(value.get(*key).unwrap_or(&Value::Null)))
+                        .map(|key| cell(
+                            value
+                                .get(*key)
+                                .or_else(|| value.pointer(key))
+                                .unwrap_or(&Value::Null)
+                        ))
                         .collect::<Vec<_>>()
                         .join("\t")
                 )?;

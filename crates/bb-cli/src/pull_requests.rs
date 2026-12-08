@@ -19,7 +19,14 @@ use std::time::Duration;
 mod merge;
 
 async fn target(app: &App<'_>, pr: &PrTarget) -> Result<(RepoRef, PullRequestId)> {
-    if let Some(value) = &pr.target {
+    resolve_target(app, pr.target.as_deref()).await
+}
+
+pub(crate) async fn resolve_target(
+    app: &App<'_>,
+    target: Option<&str>,
+) -> Result<(RepoRef, PullRequestId)> {
+    if let Some(value) = target {
         if value.starts_with("https://") {
             let url = url::Url::parse(value)?;
             if url.host_str() != Some("bitbucket.org")
@@ -48,7 +55,7 @@ async fn target(app: &App<'_>, pr: &PrTarget) -> Result<(RepoRef, PullRequestId)
         }
     }
     let repo = app.repo().await?.clone();
-    let branch = match &pr.target {
+    let branch = match target {
         Some(branch) => branch.parse::<bb_api::BranchName>()?,
         None => git::current_branch().await?,
     };

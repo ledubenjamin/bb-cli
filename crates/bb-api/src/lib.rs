@@ -20,6 +20,7 @@ mod download;
 mod error;
 mod ids;
 mod merge;
+pub mod merge_queues;
 pub mod models;
 mod pagination;
 pub mod requests;

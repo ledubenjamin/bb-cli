@@ -65,6 +65,7 @@ pub fn spec(path: &[String]) -> Spec {
         kind,
         list: verb == "list"
             || matches!(verb, "checks")
+            || path == "queue view"
             || path == "commit status"
             || path == "logs search",
         effect: if group == "tui" || path == "logs clear" || local && local_write {
@@ -105,6 +106,9 @@ fn output_kind(path: &str, group: &str, verb: &str) -> Kind {
         "pr" if verb == "checkout" => Kind::Action,
         "pr" if verb == "diff" => Kind::Text,
         "pr" => Kind::PullRequest,
+        "queue" if verb == "list" => Kind::MergeQueue,
+        "queue" if verb == "view" => Kind::QueueEntry,
+        "queue" => Kind::Action,
         "branch" if matches!(verb, "delete" | "rebase" | "remove") => Kind::Action,
         "branch" if path.contains("protect") => Kind::Restriction,
         "branch" if verb == "set-default" => Kind::Repository,
@@ -155,6 +159,19 @@ fn required_scopes(path: &str, group: &str, verb: &str, write: bool) -> (Scopes,
         return (&[], &[]);
     }
     match group {
+        "queue" if verb == "list" => (&["repository"], &["read:repository:bitbucket"]),
+        "queue" if write => (
+            &["repository", "pullrequest:write"],
+            &[
+                "read:repository:bitbucket",
+                "read:pullrequest:bitbucket",
+                "write:pullrequest:bitbucket",
+            ],
+        ),
+        "queue" => (
+            &["repository", "pullrequest"],
+            &["read:repository:bitbucket", "read:pullrequest:bitbucket"],
+        ),
         "tui" => (
             &["account", "project", "repository", "pipeline"],
             &[
@@ -355,6 +372,12 @@ fn scope_notes(path: &[String]) -> &'static str {
             "Fork PRs require repository access on their source repository. Checkout additionally requires Git read access."
         }
         "pr list" => "--mine additionally requires account / read:user:bitbucket.",
+        "queue view" => {
+            "An explicit queue UUID without a branch filter only needs pull request read access. Name and branch resolution also read repository queues."
+        }
+        "queue remove" => {
+            "With an explicit queue UUID and a PR number, only pull request write access is needed. Detecting the queue reads the PR and the repository's queue configuration."
+        }
         "pr close" => {
             "--delete-branch additionally requires repository:write and read/write:repository:bitbucket on the source repository."
         }

@@ -82,6 +82,11 @@ pub enum Command {
         #[command(subcommand)]
         command: PrCommand,
     },
+    /// Inspect repository merge queues and manage their pull requests.
+    Queue {
+        #[command(subcommand)]
+        command: QueueCommand,
+    },
     /// Work with branches and restrictions.
     Branch {
         #[command(subcommand)]
@@ -410,6 +415,36 @@ pub enum PrState {
     Closed,
     Merged,
     All,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum QueueCommand {
+    /// List the repository's merge queues.
+    List {
+        /// Show queues configured for this destination branch.
+        #[arg(long)]
+        branch: Option<bb_api::BranchName>,
+        #[command(flatten)]
+        list: ListArgs,
+    },
+    /// List pull requests currently in a merge queue.
+    View {
+        /// Queue UUID or exact name. May be omitted if only one queue matches.
+        queue: Option<String>,
+        /// Restrict selection to queues for this destination branch.
+        #[arg(long)]
+        branch: Option<bb_api::BranchName>,
+        #[command(flatten)]
+        list: ListArgs,
+    },
+    /// Request removal of a pull request from its merge queue.
+    Remove {
+        /// Pull request number, branch, or Bitbucket URL.
+        pr: String,
+        /// Queue UUID. Otherwise resolve from the pull request's destination.
+        #[arg(long)]
+        queue: Option<bb_api::merge_queues::MergeQueueId>,
+    },
 }
 
 #[derive(Debug, Subcommand)]

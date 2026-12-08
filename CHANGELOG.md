@@ -10,6 +10,9 @@
   and status on timeout, and shows the service's reason when a queued merge fails.
   The default waits for a verified merge. Use `--no-wait` to return on acceptance.
   Pull requests expose `isInMergeQueue` in JSON.
+- List merge queues and their members with `bb queue list` and `bb queue view`.
+  Add a pull request to its destination queue or request its removal with
+  `bb queue add` and `bb queue remove`.
 
 ## [0.1.3] - 2026-11-10
 

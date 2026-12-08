@@ -80,6 +80,60 @@ fn repository_and_identifier_validation() -> Result {
 }
 
 #[tokio::test]
+async fn merge_queue_identifiers_and_entry_lifetime() -> Result {
+    use bb_api::merge_queues::MergeQueueId;
+
+    let plain = "4a8ad655-a077-44a9-b136-c87a25f25674";
+    let id: MergeQueueId = format!("{{{plain}}}").parse()?;
+    assert_eq!(id.to_string(), plain);
+    assert_eq!(serde_json::to_value(id)?, plain);
+    assert!(serde_json::from_value::<MergeQueueId>(json!("../queue")).is_err());
+
+    let server = MockServer::start().await;
+    let client = client(&server)?;
+    let repo = "acme/widgets".parse()?;
+    let base = format!("/2.0/repositories/acme/widgets/merge-queues/{plain}");
+    Mock::given(method("GET"))
+        .and(path(&base))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"uuid": plain, "name": "main", "state": "DRAINING"})),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("{base}/queue/7")))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"status": "AWAITING_MERGE", "pullrequest": {"id": 7}})),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("{base}/queue/8")))
+        .respond_with(ResponseTemplate::new(404))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let queue = client.merge_queue(&repo, id).await?;
+    assert_eq!(queue.state, "DRAINING");
+    let entry = client.merge_queue_entry(&repo, id, "7".parse()?).await?;
+    assert_eq!(entry.status.as_deref(), Some("AWAITING_MERGE"));
+    assert!(entry.pipeline.is_none());
+    assert!(
+        client
+            .merge_queue_entry(&repo, id, "8".parse()?)
+            .await
+            .err()
+            .ok_or("entry unexpectedly found")?
+            .is_not_found()
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn pagination_follows_next_and_enforces_total_limit() -> Result {
     let server = MockServer::start().await;
     Mock::given(method("GET"))

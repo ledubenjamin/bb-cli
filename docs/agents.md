@@ -40,6 +40,13 @@ Unselected enrichments are `null`; selected empty enrichments are `[]`. Full enr
 
 Action bodies retain REST names. Credentials and secured variable values are redacted. An action result with `dryRun:false` confirms that its request completed; no fabricated deleted resource is returned for HTTP 204.
 
+`queue list` returns queue UUIDs, names and native states. `queue view` returns
+an array of entries with a one-based `rank`, native `status`, `queuedAt`,
+`lastActivityAt`, `pullRequest` and `run`. Embedded PRs and pipelines can be
+partial. A `null` run means Bitbucket supplied no validation pipeline.
+`queue remove` returns action status `planned` in a dry run and `requested`
+after Bitbucket acknowledges the asynchronous removal.
+
 ## Error handling
 
 ```json

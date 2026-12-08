@@ -55,6 +55,10 @@ permission to publish, merge, delete, or communicate beyond the user's request.
 on stdout with exit 8. Select `number,state,isInMergeQueue,queueRank,queueStatus`.
 `--no-wait` can exit 0 on acceptance. Check `mergeStatus` for the observed outcome.
 
+Use `bb queue list --branch BRANCH` and `bb queue view --branch BRANCH` to
+inspect the queue and its current members. Adding a PR submits a merge request.
+Removal status `requested` means Bitbucket accepted the request.
+
 ## Pipelines and logs
 
 ```sh
