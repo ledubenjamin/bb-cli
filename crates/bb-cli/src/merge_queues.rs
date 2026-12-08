@@ -1,18 +1,17 @@
-use anyhow::{Result, bail};
+use anyhow::{Result, bail, ensure};
 use bb_api::{
     BranchName, Client, Method, PullRequestId, RepoRef,
     merge_queues::{MergeQueue, MergeQueueEntry, MergeQueueId},
-    models::RunState,
 };
 use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde::Serialize;
+use serde_json::{Map, Value, json};
 
 use crate::{
     app::App,
     args::QueueCommand,
     output::{Action, Kind, Outcome},
-    pull_requests,
+    pipeline_status, pull_requests,
 };
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -32,20 +31,43 @@ struct PullRequestSummary {
     title: Option<String>,
 }
 
-#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
 struct RunSummary {
     uuid: Option<String>,
-    #[serde(rename(deserialize = "build_number"))]
-    #[schemars(rename = "number")]
     number: Option<u64>,
-    state: Option<RunState>,
+    status: Option<String>,
+    conclusion: Option<String>,
+    native_state: Option<Map<String, Value>>,
 }
 
-impl TryFrom<MergeQueueEntry> for QueueEntryView {
-    type Error = serde_json::Error;
+impl From<Map<String, Value>> for RunSummary {
+    fn from(mut pipeline: Map<String, Value>) -> Self {
+        let native_state = match pipeline.remove("state") {
+            Some(Value::Object(state)) => Some(state),
+            _ => None,
+        };
+        let state = native_state.as_ref();
+        Self {
+            uuid: pipeline
+                .get("uuid")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+            number: pipeline.get("build_number").and_then(Value::as_u64),
+            status: state
+                .and_then(|s| s.get("name")?.as_str())
+                .map(pipeline_status::normalized_status),
+            conclusion: state
+                .and_then(|s| s.get("result")?.get("name")?.as_str())
+                .map(pipeline_status::normalized_conclusion),
+            native_state,
+        }
+    }
+}
 
-    fn try_from(entry: MergeQueueEntry) -> Result<Self, Self::Error> {
-        Ok(Self {
+impl From<MergeQueueEntry> for QueueEntryView {
+    fn from(entry: MergeQueueEntry) -> Self {
+        Self {
             rank: entry.rank,
             status: entry.status,
             queued_at: entry.queued_on,
@@ -54,11 +76,8 @@ impl TryFrom<MergeQueueEntry> for QueueEntryView {
                 number: pr.id,
                 title: pr.title,
             }),
-            run: entry
-                .pipeline
-                .map(|run| serde_json::from_value(Value::Object(run)))
-                .transpose()?,
-        })
+            run: entry.pipeline.map(RunSummary::from),
+        }
     }
 }
 
@@ -83,13 +102,19 @@ pub(crate) async fn execute(app: &App<'_>, command: &QueueCommand) -> Result<Out
                     queue.state
                 );
             }
-            pull_requests::submit_merge(
+            let outcome = pull_requests::submit_merge(
                 app,
                 &repo,
                 id,
                 pull_requests::MergeAction::Enqueue(options),
             )
-            .await
+            .await?;
+            if outcome.value["mergeStatus"] == "merged" {
+                eprintln!(
+                    "warning: Bitbucket reports PR #{id} is already merged after the queue request."
+                );
+            }
+            Ok(outcome)
         }
         QueueCommand::View {
             queue,
@@ -109,11 +134,8 @@ pub(crate) async fn execute(app: &App<'_>, command: &QueueCommand) -> Result<Out
             let entries = client
                 .merge_queue_entries(repo, id, list.limit as usize)
                 .await?;
-            let rows: Vec<_> = entries
-                .into_iter()
-                .map(QueueEntryView::try_from)
-                .collect::<Result<_, _>>()?;
-            Outcome::resource(Kind::QueueEntry, rows)
+            let rows: Vec<_> = entries.into_iter().map(QueueEntryView::from).collect();
+            Ok(Outcome::new(Kind::QueueEntry, serde_json::to_value(rows)?))
         }
         QueueCommand::Remove { pr, queue } => {
             let (repo, id) = pull_requests::resolve_target(app, Some(pr)).await?;
@@ -156,6 +178,10 @@ async fn destination_queue(
     id: PullRequestId,
 ) -> Result<MergeQueue> {
     let pr = client.pull_request(repo, id).await?;
+    ensure!(
+        pr.id == id.get(),
+        "Bitbucket returned a different pull request while resolving the destination queue"
+    );
     let branch = pr.destination.branch.name.parse()?;
     matching_queue(client, repo, Some(&branch), None).await
 }
