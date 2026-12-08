@@ -23,6 +23,7 @@ pub(super) async fn finish(
 ) -> Result<Outcome> {
     let accepted = matches!(submission, MergeSubmission::Accepted(_)) && no_wait;
     let mut last = LastObservation::default();
+    let mut task_read_failed = false;
     let observe = async {
         match &submission {
             MergeSubmission::Accepted(_) if no_wait => {
@@ -31,7 +32,12 @@ pub(super) async fn finish(
                 let pr = client.pull_request_snapshot(repo, id).await.ok();
                 return output::merge_result(id, pr.as_ref(), None, 0);
             }
-            MergeSubmission::Accepted(Some(task)) => poll_task(client, id, task, &mut last).await?,
+            MergeSubmission::Accepted(Some(task)) => {
+                if let Err(error) = poll_task(client, id, task, &mut last).await {
+                    task_read_failed = true;
+                    return Err(error);
+                }
+            }
             MergeSubmission::Accepted(None) => {
                 return poll_pr(client, repo, id, &mut last.pr).await;
             }
@@ -39,11 +45,25 @@ pub(super) async fn finish(
         }
         verified(id, &client.pull_request_snapshot(repo, id).await?)
     };
-    if timeout == 0 {
-        return observe.await;
-    }
-    if let Ok(result) = tokio::time::timeout(Duration::from_secs(timeout), observe).await {
-        return result;
+    let result = if timeout == 0 {
+        Some(observe.await)
+    } else {
+        tokio::time::timeout(Duration::from_secs(timeout), observe)
+            .await
+            .ok()
+    };
+    if let Some(result) = result {
+        return match result {
+            // A failed task read can report a refused merge. A denied read, a final
+            // PR lookup or a timeout must retain its own error and needs no checks.
+            Err(error) if task_read_failed => {
+                Err(
+                    super::mergeability::explain_refusal(client, repo, id, error, &[400, 409])
+                        .await,
+                )
+            }
+            result => result,
+        };
     }
     if accepted {
         return output::merge_result(id, None, None, 0);

@@ -6,7 +6,7 @@ use crate::{
 use anyhow::Result;
 use bb_api::{
     Client, PullRequestId, RepoRef,
-    mergeability::{Evaluation, MergeQueue, MergeabilityCheck},
+    mergeability::{CheckDetails, Evaluation, MergeQueue, MergeabilityCheck},
 };
 use schemars::JsonSchema;
 use serde::Serialize;
@@ -35,7 +35,7 @@ pub(crate) struct CheckView {
 }
 
 impl From<MergeabilityCheck> for CheckView {
-    fn from(mut check: MergeabilityCheck) -> Self {
+    fn from(check: MergeabilityCheck) -> Self {
         let mut view = Self {
             check_type: check.check_type,
             status: check.status,
@@ -51,29 +51,34 @@ impl From<MergeabilityCheck> for CheckView {
             is_queued: None,
             merge_queue: None,
         };
-        match view.check_type.as_str() {
+        match check.details {
             // A queued PR may return just this state check, with no queue object.
-            "pullrequest_state_check"
-                if check.blocking && check.state.as_deref() == Some("OPEN") =>
-            {
+            CheckDetails::State { state } if check.blocking && state.as_deref() == Some("OPEN") => {
                 view.is_queued = Some(true);
             }
-            "git_mergeability_check" => {
-                view.reason = check.reason;
-                view.url = check.links.remove("details").map(|link| link.href);
+            CheckDetails::Git { reason, links } => {
+                view.reason = reason;
+                view.url = links.and_then(|links| links.details).map(|link| link.href);
             }
-            "standard_merge_check" => {
-                view.kind = check.check.and_then(|definition| definition.kind);
-                view.requirement = check.requirement;
-                view.observed = check.observed;
+            CheckDetails::Standard {
+                check,
+                requirement,
+                observed,
+            } => {
+                view.kind = check.and_then(|definition| definition.kind);
+                view.requirement = requirement;
+                view.observed = observed;
             }
-            "custom_pre_merge_check" | "custom_on_merge_check" => {
-                view.name = check.check.and_then(|definition| definition.name);
-                view.message = check.message;
+            CheckDetails::Custom { check, message } => {
+                view.name = check.and_then(|definition| definition.name);
+                view.message = message;
             }
-            "merge_queue_check" => {
-                view.is_queued = check.queued;
-                view.merge_queue = check.merge_queue;
+            CheckDetails::Queue {
+                queued,
+                merge_queue,
+            } => {
+                view.is_queued = queued;
+                view.merge_queue = merge_queue;
             }
             _ => {}
         }
@@ -88,6 +93,14 @@ pub(crate) enum Assessment {
     Undetermined,
     Blocked,
     Queued,
+}
+
+pub(crate) fn assess(checks: &[CheckView]) -> Assessment {
+    checks
+        .iter()
+        .map(CheckView::assessment)
+        .max()
+        .unwrap_or(Assessment::Undetermined)
 }
 
 impl CheckView {
@@ -115,10 +128,12 @@ impl CheckView {
             "already queued"
         } else if self.blocking {
             "blocking"
-        } else if self.status == "FAILED" || !self.required {
+        } else if self.status == "FAILED" {
             "advisory"
-        } else {
+        } else if self.required {
             "required"
+        } else {
+            "optional"
         };
         let mut details = vec![self.label().to_owned()];
         if let Some(requirement) = &self.requirement {
@@ -179,11 +194,7 @@ pub(super) async fn run(
         let client = app.client().await?;
         loop {
             latest = fetch(client, &repo, id, evaluation).await?;
-            assessment = latest
-                .iter()
-                .map(CheckView::assessment)
-                .max()
-                .unwrap_or(Assessment::Undetermined);
+            assessment = assess(&latest);
             if !watch.watch
                 || assessment == Assessment::NoBlocker
                 || watch.fail_fast && assessment == Assessment::Blocked
@@ -229,22 +240,19 @@ pub(super) async fn run(
 }
 
 pub(super) async fn explain_refusal(
-    app: &App<'_>,
+    client: &Client,
     repo: &RepoRef,
     id: PullRequestId,
     error: anyhow::Error,
+    refusal_statuses: &[u16],
 ) -> anyhow::Error {
-    if !matches!(
-        error
-            .downcast_ref::<bb_api::Error>()
-            .and_then(bb_api::Error::status),
-        Some(400 | 403 | 409 | 422)
-    ) {
+    if !error
+        .downcast_ref::<bb_api::Error>()
+        .and_then(bb_api::Error::status)
+        .is_some_and(|status| refusal_statuses.contains(&status))
+    {
         return error;
     }
-    let Ok(client) = app.client().await else {
-        return error;
-    };
     // A best-effort read on a separately rate-limited endpoint must not hold up the merge error.
     let Ok(Ok(checks)) = tokio::time::timeout(
         Duration::from_secs(5),

@@ -27,20 +27,82 @@ pub struct MergeQueue {
     pub state: String,
 }
 
-/// Identity of a configured standard or custom check.
+/// Conflict endpoint reported by a Git check.
 #[derive(Debug, Clone, Deserialize)]
-pub struct CheckDefinition {
-    /// Branch restriction kind for a standard check.
+pub struct ConflictLinks {
+    /// API link to the conflicts for this pull request.
+    pub details: Option<Link>,
+}
+
+/// Identity of a configured branch restriction.
+#[derive(Debug, Clone, Deserialize)]
+pub struct StandardCheck {
+    /// Native restriction kind, such as `minimum_approvals`.
     pub kind: Option<String>,
-    /// Display name for a custom check.
+}
+
+/// Identity of a configured custom check.
+#[derive(Debug, Clone, Deserialize)]
+pub struct CustomCheck {
+    /// Display name provided by the check.
     pub name: Option<String>,
+}
+
+/// Evidence decoded according to the check's native discriminator.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(tag = "type")]
+#[non_exhaustive]
+pub enum CheckDetails {
+    /// Pull request lifecycle.
+    #[serde(rename = "pullrequest_state_check")]
+    State {
+        /// Public pull request state.
+        state: Option<String>,
+    },
+    /// Git-level eligibility for the two heads.
+    #[serde(rename = "git_mergeability_check")]
+    Git {
+        /// Git merge outcome, when known.
+        reason: Option<String>,
+        /// Optional link to conflict details.
+        links: Option<ConflictLinks>,
+    },
+    /// Evaluation of a standard branch restriction.
+    #[serde(rename = "standard_merge_check")]
+    Standard {
+        /// Restriction definition.
+        check: Option<StandardCheck>,
+        /// Configured threshold in its native shape.
+        requirement: Option<BTreeMap<String, Value>>,
+        /// Measured value in its native shape.
+        observed: Option<BTreeMap<String, Value>>,
+    },
+    /// Result from a pre-merge or on-merge custom check.
+    #[serde(rename = "custom_pre_merge_check", alias = "custom_on_merge_check")]
+    Custom {
+        /// Custom check definition.
+        check: Option<CustomCheck>,
+        /// Message provided by the check.
+        message: Option<String>,
+    },
+    /// State of the destination queue.
+    #[serde(rename = "merge_queue_check")]
+    Queue {
+        /// Whether the PR is already queued.
+        queued: Option<bool>,
+        /// Queue configured for the destination.
+        merge_queue: Option<MergeQueue>,
+    },
+    /// Permission checks and future types use the common outcome fields.
+    #[serde(other)]
+    Other,
 }
 
 /// Common outcome and type-specific evidence for a single Bitbucket check.
 #[derive(Debug, Clone, Deserialize)]
+#[serde(try_from = "WireCheck")]
 pub struct MergeabilityCheck {
     /// Native discriminator, including future check types.
-    #[serde(rename = "type")]
     pub check_type: String,
     /// Native evaluation status.
     pub status: String,
@@ -48,25 +110,40 @@ pub struct MergeabilityCheck {
     pub required: bool,
     /// Whether Bitbucket reports that this check currently blocks merging.
     pub blocking: bool,
-    /// Public PR state on a state check.
-    pub state: Option<String>,
-    /// Git merge outcome, when known.
-    pub reason: Option<String>,
-    /// Git checks may link to conflict details.
-    #[serde(default)]
-    pub links: BTreeMap<String, Link>,
-    /// Definition for a standard or custom check.
-    pub check: Option<CheckDefinition>,
-    /// Configured threshold, in the standard check's native shape.
-    pub requirement: Option<BTreeMap<String, Value>>,
-    /// Measured value, in the standard check's native shape.
-    pub observed: Option<BTreeMap<String, Value>>,
-    /// Optional message from a custom check.
-    pub message: Option<String>,
-    /// Whether the PR is already queued, when a queue check is present.
-    pub queued: Option<bool>,
-    /// Destination queue reported by a queue check.
-    pub merge_queue: Option<MergeQueue>,
+    /// Fields specific to this check type.
+    pub details: CheckDetails,
+}
+
+#[derive(Deserialize)]
+struct WireCheck {
+    status: String,
+    required: bool,
+    blocking: bool,
+    #[serde(flatten)]
+    details: Value,
+}
+
+impl TryFrom<WireCheck> for MergeabilityCheck {
+    type Error = serde_json::Error;
+
+    fn try_from(check: WireCheck) -> Result<Self, Self::Error> {
+        // Keep the original discriminator even when the tagged enum selects Other.
+        let check_type = check.details["type"]
+            .as_str()
+            .ok_or_else(|| {
+                <Self::Error as serde::de::Error>::custom(
+                    "mergeability check requires a string type",
+                )
+            })?
+            .to_owned();
+        Ok(Self {
+            check_type,
+            status: check.status,
+            required: check.required,
+            blocking: check.blocking,
+            details: serde_json::from_value(check.details)?,
+        })
+    }
 }
 
 impl Client {
