@@ -87,7 +87,9 @@ async fn merge_queue_identifiers_and_entry_lifetime() -> Result {
     let id: MergeQueueId = format!("{{{plain}}}").parse()?;
     assert_eq!(id.to_string(), plain);
     assert_eq!(serde_json::to_value(id)?, plain);
-    assert!(serde_json::from_value::<MergeQueueId>(json!("../queue")).is_err());
+    serde_json::from_value::<MergeQueueId>(json!("../queue"))
+        .err()
+        .ok_or("invalid merge queue ID was accepted")?;
 
     let server = MockServer::start().await;
     let client = client(&server)?;

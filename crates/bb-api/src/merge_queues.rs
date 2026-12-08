@@ -18,7 +18,7 @@ impl FromStr for MergeQueueId {
     fn from_str(value: &str) -> Result<Self, Self::Err> {
         uuid::Uuid::parse_str(value)
             .map(Self)
-            .map_err(|_| Error::invalid("merge queue ID must be a UUID"))
+            .map_err(|_invalid_uuid| Error::invalid("merge queue ID must be a UUID"))
     }
 }
 
@@ -44,6 +44,7 @@ impl From<MergeQueueId> for String {
 
 impl MergeQueueId {
     /// Returns the API-relative path of a queued pull request, including one pending removal.
+    #[must_use]
     pub fn entry_path(self, repo: &RepoRef, pr: PullRequestId) -> String {
         format!("{}/merge-queues/{self}/queue/{pr}", repo.path())
     }

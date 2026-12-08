@@ -69,6 +69,25 @@ pub(crate) async fn execute(app: &App<'_>, command: &QueueCommand) -> Result<Out
                 .await?;
             Outcome::resource(Kind::MergeQueue, queues)
         }
+        QueueCommand::Add { pr, options } => {
+            let (repo, id) = pull_requests::resolve_target(app, Some(pr)).await?;
+            let queue = destination_queue(app.client().await?, &repo, id).await?;
+            if queue.state != "ACTIVE" {
+                bail!(
+                    "merge queue '{}' ({}) is {}; an ACTIVE queue is required",
+                    queue.name,
+                    queue.uuid,
+                    queue.state
+                );
+            }
+            pull_requests::submit_merge(
+                app,
+                &repo,
+                id,
+                pull_requests::MergeAction::Enqueue(options),
+            )
+            .await
+        }
         QueueCommand::View {
             queue,
             branch,

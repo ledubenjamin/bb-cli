@@ -437,6 +437,16 @@ pub enum QueueCommand {
         #[command(flatten)]
         list: ListArgs,
     },
+    /// Submit a pull request to the active queue on its destination branch.
+    ///
+    /// Bitbucket uses the merge endpoint. If the destination or queue changes
+    /// between the check and the request, Bitbucket can merge the PR directly.
+    Add {
+        /// Pull request number, branch, or Bitbucket URL.
+        pr: String,
+        #[command(flatten)]
+        options: MergeOptions,
+    },
     /// Request removal of a pull request from its merge queue.
     Remove {
         /// Pull request number, branch, or Bitbucket URL.
@@ -602,14 +612,26 @@ pub enum MergeStrategy {
     RebaseMerge,
 }
 
+pub const DEFAULT_MERGE_TIMEOUT: u64 = 300;
+
 #[derive(Debug, Args)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "Clap mirrors mutually exclusive strategy switches and a separate deletion flag"
-)]
 pub struct PrMergeArgs {
     #[command(flatten)]
     pub pr: PrTarget,
+    #[command(flatten)]
+    pub options: MergeOptions,
+    #[arg(long)]
+    pub delete_branch: bool,
+    /// Return on acceptance, reading the PR once for its current queue membership.
+    #[arg(long)]
+    pub no_wait: bool,
+    /// Maximum merge wait in seconds (0 waits indefinitely).
+    #[arg(long, default_value_t = DEFAULT_MERGE_TIMEOUT, value_parser = clap::value_parser!(u64).range(..=31_536_000))]
+    pub timeout: u64,
+}
+
+#[derive(Debug, Args)]
+pub struct MergeOptions {
     // The command schema reports the conflicts declared on each individual flag.
     /// Select a Bitbucket merge strategy. Omit all strategy options to use the server default.
     #[arg(long, value_enum, value_name = "NAME", conflicts_with_all = ["merge", "squash", "ff_only"])]
@@ -624,18 +646,10 @@ pub struct PrMergeArgs {
     #[arg(long, conflicts_with_all = ["strategy", "merge", "squash"])]
     ff_only: bool,
     #[arg(long)]
-    pub delete_branch: bool,
-    #[arg(long)]
     pub message: Option<String>,
-    /// Return on acceptance, reading the PR once for its current queue membership.
-    #[arg(long)]
-    pub no_wait: bool,
-    /// Maximum merge wait in seconds (0 waits indefinitely).
-    #[arg(long, default_value_t = 300, value_parser = clap::value_parser!(u64).range(..=31_536_000))]
-    pub timeout: u64,
 }
 
-impl PrMergeArgs {
+impl MergeOptions {
     pub fn selected_strategy(&self) -> Option<MergeStrategy> {
         if self.merge {
             Some(MergeStrategy::MergeCommit)

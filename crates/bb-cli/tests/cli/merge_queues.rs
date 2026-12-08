@@ -3,13 +3,14 @@ use anyhow::Result;
 use serde_json::{Value, json};
 use wiremock::{
     Mock, ResponseTemplate,
-    matchers::{method, path, query_param, query_param_is_missing},
+    matchers::{body_json, method, path, query_param, query_param_is_missing},
 };
 
 const QUEUES: &str = "/2.0/repositories/acme/widgets/merge-queues";
 const QUEUE: &str = "4a8ad655-a077-44a9-b136-c87a25f25674";
 const SECOND: &str = "9197b49e-2341-472e-b8ba-195bd1c0cd74";
 const REPO: &str = "acme/widgets";
+const PR: &str = "/2.0/repositories/acme/widgets/pullrequests/7";
 
 fn queue(id: &str, name: &str) -> Value {
     json!({"uuid": id, "name": name, "state": "ACTIVE"})
@@ -147,6 +148,9 @@ async fn remove_uses_explicit_uuid_or_detects_destination_and_reports_requested(
         plan["actions"][0]["path"],
         entry.trim_start_matches("/2.0/")
     );
+    let unconfirmed = fixture.run(&args).await?;
+    assert!(!unconfirmed.status.success());
+    assert!(String::from_utf8(unconfirmed.stderr)?.contains("--yes"));
     fixture.no_requests().await?;
     Mock::given(method("GET"))
         .and(path("/2.0/repositories/acme/widgets/pullrequests/7"))
@@ -214,5 +218,132 @@ async fn ambiguous_queues_enumerate_candidates_and_never_remove() -> Result<()> 
         let error = String::from_utf8(result.stderr)?;
         assert!(error.contains(QUEUE) && error.contains(SECOND), "{error}");
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn add_requires_one_active_destination_queue_before_submitting() -> Result<()> {
+    for candidates in [
+        json!([]),
+        json!([{"uuid": QUEUE, "name": "main", "state": "DRAINING"}]),
+        json!([{"uuid": QUEUE, "name": "main", "state": "INACTIVE"}]),
+        json!([{"uuid": QUEUE, "name": "main", "state": "NEW_STATE"}]),
+        json!([queue(QUEUE, "main"), queue(SECOND, "other")]),
+    ] {
+        let fixture = Fixture::new().await?;
+        Mock::given(method("GET"))
+            .and(path(PR))
+            .respond_with(ResponseTemplate::new(200).set_body_json(pull_request("OPEN")))
+            .expect(1)
+            .mount(&fixture.server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(QUEUES))
+            .and(query_param("target_branch", "main"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"values":candidates})))
+            .expect(1)
+            .mount(&fixture.server)
+            .await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(202))
+            .expect(0)
+            .mount(&fixture.server)
+            .await;
+        let result = fixture
+            .run(&["queue", "add", "7", "-R", REPO, "--yes"])
+            .await?;
+        assert_eq!(result.status.code(), Some(1));
+        assert!(String::from_utf8(result.stderr)?.contains("merge queue"));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn add_previews_and_submits_the_selected_merge_once() -> Result<()> {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    let fixture = Fixture::new().await?;
+    let submitted = Arc::new(AtomicBool::new(false));
+    let observed = Arc::clone(&submitted);
+    Mock::given(method("GET"))
+        .and(path(PR))
+        .respond_with(move |_: &wiremock::Request| {
+            let mut pr = pull_request("OPEN");
+            pr["queued"] = json!(observed.load(Ordering::SeqCst));
+            ResponseTemplate::new(200).set_body_json(pr)
+        })
+        .mount(&fixture.server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(QUEUES))
+        .and(query_param("target_branch", "main"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"values":[queue(QUEUE,"main")]})),
+        )
+        .expect(2)
+        .mount(&fixture.server)
+        .await;
+    let body =
+        json!({"close_source_branch":false,"merge_strategy":"rebase_merge","message":"Ready"});
+    let task = format!("{PR}/merge/task-status/accepted");
+    let location = format!("{}{task}", fixture.server.uri());
+    Mock::given(method("POST"))
+        .and(path(format!("{PR}/merge")))
+        .and(body_json(&body))
+        .respond_with(move |_: &wiremock::Request| {
+            submitted.store(true, Ordering::SeqCst);
+            ResponseTemplate::new(202).insert_header("Location", location.as_str())
+        })
+        .expect(1)
+        .mount(&fixture.server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(task))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "task_status":"PENDING", "queued_pullrequest":{"rank":1,"status":"QUEUED"}
+        })))
+        .mount(&fixture.server)
+        .await;
+    let command = [
+        "queue",
+        "add",
+        "7",
+        "-R",
+        REPO,
+        "--strategy",
+        "rebase_merge",
+        "--message",
+        "Ready",
+        "--json",
+        "*",
+    ];
+    let mut dry_run = command.to_vec();
+    dry_run.push("--dry-run");
+    let contract = schema(&fixture, "add").await?;
+    assert_eq!(contract["effect"], "remote-write");
+    assert_eq!(
+        contract["oauthScopes"],
+        json!(["repository", "pullrequest:write"])
+    );
+    assert_eq!(
+        contract["apiTokenScopes"],
+        json!([
+            "read:repository:bitbucket",
+            "read:pullrequest:bitbucket",
+            "write:pullrequest:bitbucket"
+        ])
+    );
+    let plan = data(&fixture.run(&dry_run).await?, 0)?;
+    assert_eq!(plan["operation"], "queue add");
+    assert_eq!(plan["actions"][0]["method"], "POST");
+    assert_eq!(plan["actions"][0]["body"], body);
+    assert!(jsonschema::is_valid(&contract["dryRunOutputSchema"], &plan));
+    let result = data(&fixture.run(&command).await?, 0)?;
+    assert_eq!(result["state"], "OPEN");
+    assert_eq!(result["number"], 7);
+    assert!(jsonschema::is_valid(&contract["outputSchema"], &result));
     Ok(())
 }
