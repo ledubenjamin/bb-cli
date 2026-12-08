@@ -82,7 +82,7 @@ See the [terminal guide](terminal.md) for navigation, account isolation, offline
 | `pr` | list, view, create, edit, checkout, diff, close, reopen, ready, merge, review, comment, status, checks |
 | `pr comments` | list, delete, resolve, reopen |
 | `pr task` | list, create, complete, reopen |
-| `queue` | List repository merge queues, inspect members, submit a PR and request its removal |
+| `queue` | list, view, add, remove |
 | `branch` | list, create, delete, set-default, rebase |
 | `branch protect` | list, view, add, edit, remove |
 | `commit` | diff, status |
@@ -162,6 +162,7 @@ submitting the merge. The branch determines the queue. Bitbucket exposes the
 same operation for queueing and merging. If the PR is retargeted or the queue is
 disabled between the check and submission, Bitbucket can merge the PR directly.
 Select `--json number,mergeStatus,isInMergeQueue` to see the observed outcome.
+If Bitbucket already reports the PR as merged, `bb` also writes a warning to stderr.
 
 `queue remove` detects the queue from the PR's destination unless given
 `--queue UUID`. Confirm the removal with `--yes` in scripts. A successful

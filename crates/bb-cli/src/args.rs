@@ -645,6 +645,7 @@ pub struct MergeOptions {
     /// Require a fast-forward to the source tip.
     #[arg(long, conflicts_with_all = ["strategy", "merge", "squash"])]
     ff_only: bool,
+    /// Use this merge commit message.
     #[arg(long)]
     pub message: Option<String>,
 }
