@@ -575,17 +575,18 @@ pub enum MergeStrategy {
 pub struct PrMergeArgs {
     #[command(flatten)]
     pub pr: PrTarget,
+    // The command schema reports the conflicts declared on each individual flag.
     /// Select a Bitbucket merge strategy. Omit all strategy options to use the server default.
     #[arg(long, value_enum, value_name = "NAME", conflicts_with_all = ["merge", "squash", "ff_only"])]
     strategy: Option<MergeStrategy>,
     /// Create a merge commit.
-    #[arg(long, conflicts_with_all = ["squash", "ff_only"])]
+    #[arg(long, conflicts_with_all = ["strategy", "squash", "ff_only"])]
     merge: bool,
     /// Combine the source commits into one commit.
-    #[arg(long, conflicts_with = "ff_only")]
+    #[arg(long, conflicts_with_all = ["strategy", "merge", "ff_only"])]
     squash: bool,
     /// Require a fast-forward to the source tip.
-    #[arg(long)]
+    #[arg(long, conflicts_with_all = ["strategy", "merge", "squash"])]
     ff_only: bool,
     #[arg(long)]
     pub delete_branch: bool,

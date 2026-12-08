@@ -723,27 +723,51 @@ async fn merge_strategy_options_conflict_before_resolving_the_pr() -> Result<()>
 }
 
 #[tokio::test]
-async fn merge_strategy_values_are_discoverable_and_unknown_input_is_rejected() -> Result<()> {
+async fn merge_strategy_schema_lists_native_values_and_all_conflicts() -> Result<()> {
     let fixture = Fixture::new().await?;
     let schema = data(&fixture.run(&["schema", "pr", "merge"]).await?, 0)?;
-    let strategy = schema["arguments"]
+    let arguments = schema["arguments"]
         .as_array()
-        .context("missing arguments")?
-        .iter()
-        .find(|arg| arg["long"] == "strategy")
-        .context("missing --strategy")?;
-    assert_eq!(strategy["values"], json!(MERGE_STRATEGIES));
+        .context("missing arguments")?;
+    let flags = ["strategy", "merge", "squash", "ff_only"];
+    for flag in flags {
+        let arg = arguments
+            .iter()
+            .find(|arg| arg["name"] == flag)
+            .with_context(|| format!("missing {flag} argument"))?;
+        if flag == "strategy" {
+            assert_eq!(arg["values"], json!(MERGE_STRATEGIES));
+        }
+        let conflicts = arg["conflicts"].as_array().context("missing conflicts")?;
+        assert_eq!(conflicts.len(), flags.len() - 1, "{flag}");
+        for other in flags {
+            assert_eq!(
+                conflicts.contains(&json!(other)),
+                flag != other,
+                "{flag} and {other}"
+            );
+        }
+    }
+    fixture.no_requests().await
+}
 
+#[tokio::test]
+async fn merge_strategy_rejects_unknown_values_and_the_ambiguous_rebase_flag() -> Result<()> {
+    let fixture = Fixture::new().await?;
     let output = fixture
-        .run(&["pr", "merge", "7", "--strategy", "unknown"])
+        .run(&["pr", "merge", "7", "--strategy", "unknown", "--json", "*"])
         .await?;
     assert_eq!(output.status.code(), Some(1));
-    let error = String::from_utf8_lossy(&output.stderr);
-    let words: Vec<_> = error
+    let error: Value = serde_json::from_slice(&output.stderr)?;
+    assert_eq!(error["error"]["code"], "invalid_arguments");
+    let message = error["error"]["message"]
+        .as_str()
+        .context("missing invalid value message")?;
+    let words: Vec<_> = message
         .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
         .collect();
     for value in MERGE_STRATEGIES {
-        assert!(words.contains(&value), "{error}");
+        assert!(words.contains(&value), "{message}");
     }
 
     let rebase = fixture.run(&["pr", "merge", "7", "--rebase"]).await?;
