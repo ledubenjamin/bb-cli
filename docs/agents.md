@@ -24,6 +24,8 @@ Bare `--json` is field discovery, **including on mutation commands**; it does no
 
 PRs expose `number`, `title`, `body`, `state`, `nativeState`, `isDraft`, `headRefName`, `baseRefName`, `headRefOid`, `headRepository`, `baseRepository`, `author`, `reviewers`, `participants`, `url`, `createdAt`, `updatedAt`, and optional `comments`, `files`, `tasks`, `checks`.
 
+`pr mergeable --json '*'` returns an array of checks on the destination PR. Each row has `type`, `status`, `required`, `blocking`, `kind`, `name`, `reason`, `requirement`, `observed`, `message`, `url`, `isQueued`, and `mergeQueue`. Inapplicable fields are `null`. Standard checks preserve Bitbucket's native keys inside `requirement` and `observed`. A queue object contains `uuid`, `name`, and `state`. A blocking `OPEN` state check also sets `isQueued` to true, even when Bitbucket omits the queue check.
+
 `OPEN` and `MERGED` match their native state. Native `DECLINED` and `SUPERSEDED` become `CLOSED`; `nativeState` preserves their distinction. A future unrecognized state becomes `UNKNOWN`, never a successful merge.
 
 Runs expose `uuid`, `number`, `status`, `conclusion`, `nativeState`, `headBranch`, `headSha`, `createdAt`, `completedAt`, `url`, `steps`. Typical statuses are `queued`, `in_progress`, `completed`; conclusions are `success`, `failure`, `cancelled`, `timed_out`, or `null`. Native states remain available.
@@ -49,6 +51,15 @@ Common error codes: `invalid_arguments`, `authentication_required`, `permission_
 A failed or timed-out write can already have changed the server. Inspect remote state before retrying. `bb` does not automatically repeat POST/PUT/PATCH/DELETE, including pipeline triggers and merges. Cancellation does not roll back completed batch operations or cancel an accepted remote merge/pipeline. Ctrl+C also interrupts startup, stdin reads, lock contention, terminal prompts, and output filtering. It returns exit 2, with a JSON error on stderr when requested. Local cleanup has a one-second budget; stdout may be incomplete if interruption occurs during rendering.
 
 `checks` can return populated JSON with exit 1 or 8. A pipeline watcher similarly returns its last known run. Empty/unknown checks are pending, not successful. `--fail-fast` can return failure while other checks/steps continue. The merge command's timeout reports a pending error; its server task may still finish later.
+
+For `pr mergeable`, apply the following precedence to the check array.
+
+1. An already queued PR exits with 8.
+2. A blocking check with a completed status (`PASSED`, `FAILED`, or `SKIPPED`) exits with 1.
+3. An empty array, or a required or blocking check with `PENDING`, `UNKNOWN`, or an unrecognized status, exits with 8.
+4. Otherwise the command exits with 0. A `FAILED` check with `blocking: false` is advisory. Bitbucket can still refuse the actual merge.
+
+`--watch` waits for exit 0 and returns the last array and its exit code on timeout. `--fail-fast` stops on a confirmed blocker. `--skip-expensive-checks` omits Git conflicts and the maximum-commits-behind evaluation. The endpoint's dedicated HTTP 429 produces `rate_limited`. HTTP 500, including unavailable custom check results or queue configuration, produces `api_error`. A failed read produces the regular error on stderr, including when an earlier poll returned checks.
 
 Use `BB_TOKEN` in CI. Git and mutation confirmations never prompt when stdin is not a terminal. HTTPS Git credentials are supplied through a host-scoped helper, not remote URLs or process arguments. SSH uses the user's keys and agent in batch mode; explicitly configured SSH commands remain under the user's control.
 

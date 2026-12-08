@@ -465,6 +465,18 @@ pub enum PrCommand {
         #[command(flatten)]
         watch: WatchArgs,
     },
+    /// Show what blocks a merge, including approvals, conflicts, and queue state.
+    ///
+    /// With --watch, wait until no blocker is detected. --fail-fast stops on a confirmed blocker.
+    Mergeable {
+        #[command(flatten)]
+        pr: PrTarget,
+        #[command(flatten)]
+        watch: WatchArgs,
+        /// Skip Git conflicts and maximum commits behind for a partial evaluation.
+        #[arg(long)]
+        skip_expensive_checks: bool,
+    },
     /// Show your open pull requests and review requests in this repository.
     Status,
 }

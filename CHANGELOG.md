@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Add `bb pr mergeable` to report merge blockers, advisory checks, and queue
+  state, with JSON output, watching, and optional expensive-check exclusions.
+- Include available blockers when Bitbucket refuses a pull request merge.
+
 ## [0.1.3] - 2026-11-10
 
 First release from the public repository's new history. This entry describes

@@ -16,6 +16,8 @@ use bb_api::{Method, PullRequestId, RepoRef, models};
 use serde_json::{Value, json};
 use std::time::Duration;
 
+pub(crate) mod mergeability;
+
 async fn target(app: &App<'_>, pr: &PrTarget) -> Result<(RepoRef, PullRequestId)> {
     if let Some(value) = &pr.target {
         if value.starts_with("https://") {
@@ -120,6 +122,11 @@ pub async fn execute(app: &App<'_>, command: &PrCommand) -> Result<Outcome> {
                 .unwrap_or(repo);
             checks(app, &source, &pr.source.commit.hash, watch).await
         }
+        PrCommand::Mergeable {
+            pr,
+            watch,
+            skip_expensive_checks,
+        } => mergeability::run(app, pr, watch, *skip_expensive_checks).await,
         PrCommand::Status => status(app).await,
     }
 }
@@ -531,7 +538,11 @@ async fn merge(app: &App<'_>, args: &PrMergeArgs) -> Result<Outcome> {
             Some(&payload),
             false,
         )
-        .await?;
+        .await;
+    let response = match response {
+        Ok(value) => value,
+        Err(error) => return Err(mergeability::explain_refusal(app, &repo, id, error).await),
+    };
     if let Some(task) = response.get("task_id").and_then(Value::as_str) {
         let wait = async {
             loop {
@@ -548,12 +559,19 @@ async fn merge(app: &App<'_>, args: &PrMergeArgs) -> Result<Outcome> {
             }
             Ok::<_, anyhow::Error>(())
         };
-        if *timeout == 0 {
-            wait.await?;
+        let result = if *timeout == 0 {
+            wait.await
         } else {
-            match tokio::time::timeout(Duration::from_secs(*timeout),wait).await {
-                Ok(result)=>result?,Err(_)=>return Err(Failure{code:"pending",message:format!("merge task {task} may still be running; inspect bb pr view {id} before retrying"),exit:8}.into()),
-            }
+            tokio::time::timeout(Duration::from_secs(*timeout), wait)
+                .await
+                .map_err(|_elapsed| Failure {
+                    code: "pending",
+                    message: format!("merge task {task} may still be running; inspect bb pr view {id} before retrying"),
+                    exit: 8,
+                })?
+        };
+        if let Err(error) = result {
+            return Err(mergeability::explain_refusal(app, &repo, id, error).await);
         }
     }
     let pr = app.client().await?.pull_request(&repo, id).await?;

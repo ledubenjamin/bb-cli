@@ -79,7 +79,7 @@ See the [terminal guide](terminal.md) for navigation, account isolation, offline
 | `auth` | login, status, doctor, switch, refresh, logout, setup-git |
 | `context`, `config` | Named contexts and non-secret preferences |
 | `repo` | list, view, create, edit, delete, clone, set-default, default-reviewers list |
-| `pr` | list, view, create, edit, checkout, diff, close, reopen, ready, merge, review, comment, status, checks |
+| `pr` | list, view, create, edit, checkout, diff, close, reopen, ready, merge, mergeable, review, comment, status, checks |
 | `pr comments` | list, delete, resolve, reopen |
 | `pr task` | list, create, complete, reopen |
 | `branch` | list, create, delete, set-default, rebase |
@@ -105,6 +105,7 @@ bb pr comment 42 -R acme/widgets --body-file review.md --path src/lib.rs --line 
 bb pr comments resolve 42 19 -R acme/widgets
 bb pr task create 42 -R acme/widgets --body "Cover the timeout path"
 bb pr checks 42 -R acme/widgets --watch --timeout 300 --json key,state
+bb pr mergeable 42 -R acme/widgets --json type,status,blocking,kind,reason,observed
 bb pr merge 42 -R acme/widgets --squash --delete-branch --yes --json number,state
 
 bb branch protect add -R acme/widgets --pattern main \
@@ -120,7 +121,13 @@ bb variable set --scope workspace --workspace acme --env-file settings.env
 bb variable list -R acme/widgets --deployment production --json key,secured
 ```
 
-`run watch` always waits; `workflow run --watch` and checks' `--watch` opt into waiting. A timeout returns the latest available state with exit code 8. `--fail-fast` stops waiting after a failed check or pipeline step. A merge waits for asynchronous task completion and verifies the PR is actually `MERGED`; timeout or cancellation does not imply the server cancelled it.
+`run watch` always waits. `workflow run --watch` and `pr checks --watch` opt into waiting. Their timeout returns the latest available state with exit code 8. `--fail-fast` stops waiting after a failed build check or pipeline step. A merge waits for asynchronous task completion and verifies that the PR is `MERGED`. Its server task can outlive a timeout or cancellation.
+
+`pr checks` shows build statuses for the head commit. Use `pr mergeable` to inspect permissions, conflicts, review requirements, custom check results, and queue state. It reads the destination PR using the `pullrequest` scope, including for forks. Reading these results never triggers a custom check. Bitbucket gives this endpoint its own rate limit. Add `--skip-expensive-checks` for a partial evaluation that omits Git conflict detection and the maximum-commits-behind check.
+
+`pr mergeable` exits with 8 for an already queued PR, 1 for a confirmed blocker, or 8 for a pending or unknown required or blocking check, in that order. An empty response list also exits with 8. A failed, nonblocking check is advisory. Exit 0 means no blocker was detected among the returned checks. Bitbucket evaluates additional conditions during the actual merge.
+
+`pr mergeable --watch` polls until exit 0. Set `--interval` and `--timeout` in seconds. At the deadline it prints the last checks and returns their exit code, or 8 if no read finished. `--fail-fast` stops on a confirmed blocker. If Bitbucket refuses a `pr merge`, the CLI includes available blockers in the original error. [Bitbucket mergeability checks](https://developer.atlassian.com/cloud/bitbucket/rest/api-group-pullrequests/#api-repositories-workspace-repo-slug-pullrequests-pull-request-id-mergeability-checks-get)
 
 Git checkout/rebase require a clean working tree and a matching Bitbucket remote. Checkout fetches forks without embedding tokens in URLs, creates `pr/NUMBER` by default, and refuses to overwrite an existing branch. Rebase leaves conflicts for `git rebase --continue` / `--abort` and never pushes. The CLI never force-pushes.
 
@@ -149,7 +156,7 @@ Results go to stdout; progress and errors go to stderr. With `--json`, errors ar
 | `1` | Invalid input, API/transport error, failed checks or pipeline |
 | `2` | Cancelled/interrupted |
 | `4` | Authentication required or unusable credentials |
-| `8` | Checks/pipeline/merge still pending at the deadline |
+| `8` | Pending checks, pipeline or merge, an already queued PR, or undetermined mergeability |
 
 ## REST escape hatch
 

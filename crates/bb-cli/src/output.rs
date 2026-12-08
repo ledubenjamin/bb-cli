@@ -16,6 +16,7 @@ pub enum Kind {
     Comment,
     Task,
     Check,
+    MergeabilityCheck,
     File,
     Project,
     Restriction,
@@ -356,6 +357,7 @@ pub fn schema(kind: Kind) -> Value {
         Kind::Comment => schema_for!(models::Comment),
         Kind::Task => schema_for!(models::Task),
         Kind::Check => schema_for!(models::Check),
+        Kind::MergeabilityCheck => schema_for!(crate::pull_requests::mergeability::CheckView),
         Kind::File => schema_for!(models::DiffStat),
         Kind::Project => schema_for!(models::Project),
         Kind::Restriction => schema_for!(models::Restriction),
@@ -542,6 +544,10 @@ fn cell(value: &Value) -> String {
         Value::Null => Cow::Borrowed(""),
         _ => Cow::Owned(value.to_string()),
     };
+    escape_cell(&text)
+}
+
+pub(crate) fn escape_cell(text: &str) -> String {
     let mut output = String::with_capacity(text.len());
     for ch in text.chars() {
         if ch.is_control() {

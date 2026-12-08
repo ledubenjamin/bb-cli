@@ -64,7 +64,7 @@ pub fn spec(path: &[String]) -> Spec {
     Spec {
         kind,
         list: verb == "list"
-            || matches!(verb, "checks")
+            || matches!(verb, "checks" | "mergeable")
             || path == "commit status"
             || path == "logs search",
         effect: if group == "tui" || path == "logs clear" || local && local_write {
@@ -100,6 +100,7 @@ fn output_kind(path: &str, group: &str, verb: &str) -> Kind {
         "pr" if path.contains("comments") => Kind::Action,
         "pr" if path.contains("task") => Kind::Task,
         "pr" if verb == "checks" => Kind::Check,
+        "pr" if verb == "mergeable" => Kind::MergeabilityCheck,
         "pr" if verb == "status" => Kind::Status,
         "pr" if verb == "checkout" => Kind::Action,
         "pr" if verb == "diff" => Kind::Text,
@@ -305,6 +306,12 @@ fn describe_command(command: &Command, path: &[String]) -> Value {
             describe_command(child, &path)
         })
         .collect();
+    let mut exit_codes = json!({"0":"success","1":"error","2":"cancelled","4":"authentication required","8":"pending"});
+    if path == ["pr", "mergeable"] {
+        exit_codes["0"] = json!("no blocker detected among the returned checks");
+        exit_codes["1"] = json!("confirmed blocker or command error");
+        exit_codes["8"] = json!("already queued, pending, or undetermined");
+    }
     json!({"schemaVersion":1,"command":format!("bb {}",path.join(" ")).trim(),
         "description":command.get_about().map(ToString::to_string),"arguments":arguments,
         "effect":contract.effect,"interactive":path.join(" ") == "tui","oauthScopes":contract.scopes,"apiTokenScopes":contract.api_scopes,
@@ -313,7 +320,7 @@ fn describe_command(command: &Command, path: &[String]) -> Value {
         "apiRequestSchema":(path.join(" ") == "pr create").then(|| schemars::schema_for!(bb_api::requests::CreatePullRequest)),
         "outputVariants":output_variants(path),
         "scopeNotes":scope_notes(path),
-        "exitCodes":{"0":"success","1":"error","2":"cancelled","4":"authentication required","8":"pending"},
+        "exitCodes":exit_codes,
         "commands":children})
 }
 
@@ -349,6 +356,9 @@ fn scope_notes(path: &[String]) -> &'static str {
         }
         "pr checks" | "pr checkout" => {
             "Fork PRs require repository access on their source repository. Checkout additionally requires Git read access."
+        }
+        "pr mergeable" => {
+            "Reads checks on the destination PR with its dedicated mergeability rate limit. Fork source repository access is unnecessary."
         }
         "pr list" => "--mine additionally requires account / read:user:bitbucket.",
         "pr close" => {

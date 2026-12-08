@@ -19,6 +19,7 @@ mod client;
 mod download;
 mod error;
 mod ids;
+pub mod mergeability;
 pub mod models;
 mod pagination;
 pub mod requests;

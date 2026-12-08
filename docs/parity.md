@@ -19,7 +19,8 @@ Reference: `https://github.com/avivsinai/bitbucket-cli`, MIT, Aviv Sinai. The ne
 | Tasks | `pr task` | List/create/complete/reopen |
 | PR decline/reopen/draft/publish | `pr close`, `reopen`, `ready --undo`, `ready` | `decline` and `publish` aliases |
 | PR merge | `pr merge` | Merge/squash/fast-forward; optional branch close; waits for async task |
-| PR/commit checks | `pr checks`, `commit status` | Watch, fail-fast, distinct pending/failure exit codes |
+| PR/commit build checks | `pr checks`, `commit status` | Head commit build statuses, watch, fail-fast |
+| PR mergeability | `pr mergeable` | Destination PR blockers, advisories, conflicts and queue state, with watch and optional expensive-check exclusions |
 | Personal PR dashboard | `pr status`, `status` | Created-by-me and review-requested PRs in the repository |
 | Branch list and local rebase | `branch list`, `rebase` | Fetch then rebase; no automatic push |
 | Branch create/delete/default | `branch create`, `delete`, `set-default` | Native Cloud endpoints, default branch protection |
