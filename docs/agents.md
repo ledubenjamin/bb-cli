@@ -24,7 +24,7 @@ Bare `--json` is field discovery, **including on mutation commands**; it does no
 
 PRs expose `number`, `title`, `body`, `state`, `nativeState`, `isDraft`, `headRefName`, `baseRefName`, `headRefOid`, `headRepository`, `baseRepository`, `author`, `reviewers`, `participants`, `url`, `createdAt`, `updatedAt`, and optional `comments`, `files`, `tasks`, `checks`.
 
-`pr mergeable --json '*'` returns an array of checks on the destination PR. Each row has `type`, `status`, `required`, `blocking`, `kind`, `name`, `reason`, `requirement`, `observed`, `message`, `url`, `isQueued`, and `mergeQueue`. Inapplicable fields are `null`. Standard checks preserve Bitbucket's native keys inside `requirement` and `observed`. A queue object contains `uuid`, `name`, and `state`. A blocking `OPEN` state check also sets `isQueued` to true, even when Bitbucket omits the queue check.
+`pr mergeable --json '*'` returns an array of checks on the destination PR. Each row has `type`, `status`, `required`, `blocking`, `kind`, `name`, `reason`, `requirement`, `observed`, `message`, `url`, `isQueued`, and `mergeQueue`. Inapplicable fields are `null`. A Git conflict check can include Bitbucket's REST endpoint for conflict details in `url`. Standard checks preserve Bitbucket's native keys inside `requirement` and `observed`. A queue object contains `uuid`, `name`, and `state`. A blocking `OPEN` state check also sets `isQueued` to true, even when Bitbucket omits the queue check.
 
 `OPEN` and `MERGED` match their native state. Native `DECLINED` and `SUPERSEDED` become `CLOSED`; `nativeState` preserves their distinction. A future unrecognized state becomes `UNKNOWN`, never a successful merge.
 

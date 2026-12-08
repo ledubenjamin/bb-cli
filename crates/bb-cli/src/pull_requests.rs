@@ -541,7 +541,11 @@ async fn merge(app: &App<'_>, args: &PrMergeArgs) -> Result<Outcome> {
         .await;
     let response = match response {
         Ok(value) => value,
-        Err(error) => return Err(mergeability::explain_refusal(app, &repo, id, error).await),
+        Err(error) => {
+            let error =
+                mergeability::explain_refusal(app, &repo, id, error, &[400, 403, 409, 422]).await;
+            return Err(error);
+        }
     };
     if let Some(task) = response.get("task_id").and_then(Value::as_str) {
         let wait = async {
@@ -571,7 +575,8 @@ async fn merge(app: &App<'_>, args: &PrMergeArgs) -> Result<Outcome> {
                 })?
         };
         if let Err(error) = result {
-            return Err(mergeability::explain_refusal(app, &repo, id, error).await);
+            // A task can report a refused merge as 400 or 409. A 403 is a denied status read.
+            return Err(mergeability::explain_refusal(app, &repo, id, error, &[400, 409]).await);
         }
     }
     let pr = app.client().await?.pull_request(&repo, id).await?;
