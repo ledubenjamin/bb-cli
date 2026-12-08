@@ -53,6 +53,37 @@ fn screen(terminal: &TestTerminal<TestBackend>) -> String {
 }
 
 #[test]
+fn partial_queue_pipelines_keep_their_build_number_and_available_status() -> Result<()> {
+    use super::review::{Entry, QueueRunId};
+
+    for (state, expected) in [
+        (
+            serde_json::json!({"name":"COMPLETED","result":{}}),
+            Some("COMPLETED"),
+        ),
+        (
+            serde_json::json!({"result":{"name":"SUCCESSFUL"}}),
+            Some("SUCCESSFUL"),
+        ),
+        (serde_json::json!("unknown state shape"), None),
+    ] {
+        let native = serde_json::from_value::<bb_api::merge_queues::MergeQueueEntry>(
+            serde_json::json!({"pipeline":{"build_number":42,"state":state}}),
+        )?;
+        let entry = Entry::from(native);
+        assert_eq!(entry.run_id()?, QueueRunId::Build("42".parse()?));
+        assert_eq!(
+            entry
+                .pipeline
+                .and_then(|pipeline| pipeline.status)
+                .as_deref(),
+            expected
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn queue_navigation_rejects_obsolete_or_unusable_pipeline_references() -> Result<()> {
     use super::review::{Entry, ReviewPage};
 

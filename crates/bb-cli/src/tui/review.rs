@@ -6,9 +6,10 @@ use anyhow::{Context, Result, bail};
 use bb_api::{
     PullRequestId, RepoRef,
     merge_queues::{MergeQueue, MergeQueueEntry, MergeQueueId},
-    models::{PullRequest, Run, RunState},
+    models::{PullRequest, Run},
 };
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 use uuid::Uuid;
 
 use super::{
@@ -18,7 +19,7 @@ use super::{
 };
 use crate::{
     log_cache::EntityKind,
-    pull_requests::mergeability::{Assessment, CheckView},
+    pull_requests::mergeability::{Assessment, CheckView, assess},
 };
 
 /// The same collection bound used by the other Explore panes.
@@ -80,7 +81,26 @@ pub struct Entry {
 pub struct EntryPipeline {
     pub uuid: Option<String>,
     pub number: Option<u64>,
-    pub state: Option<RunState>,
+    pub status: Option<String>,
+}
+
+impl From<Map<String, Value>> for EntryPipeline {
+    fn from(pipeline: Map<String, Value>) -> Self {
+        let status = pipeline.get("state").and_then(|state| {
+            state
+                .pointer("/result/name")
+                .and_then(Value::as_str)
+                .or_else(|| state.get("name")?.as_str())
+        });
+        Self {
+            uuid: pipeline
+                .get("uuid")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+            number: pipeline.get("build_number").and_then(Value::as_u64),
+            status: status.map(str::to_owned),
+        }
+    }
 }
 
 impl From<MergeQueueEntry> for Entry {
@@ -90,11 +110,7 @@ impl From<MergeQueueEntry> for Entry {
             status: entry.status,
             pr_number: entry.pullrequest.as_ref().and_then(|pr| pr.id),
             pr_title: entry.pullrequest.and_then(|pr| pr.title),
-            pipeline: entry.pipeline.map(|run| EntryPipeline {
-                uuid: run.uuid,
-                number: run.build_number,
-                state: run.state,
-            }),
+            pipeline: entry.pipeline.map(EntryPipeline::from),
         }
     }
 }
@@ -209,12 +225,14 @@ impl Reviews {
 }
 
 fn check_lines(checks: &[CheckView]) -> Vec<String> {
-    let summary = match checks.iter().map(CheckView::assessment).max() {
-        None => "No checks returned · Mergeability undetermined",
-        Some(Assessment::Queued) => "Already queued",
-        Some(Assessment::Blocked) => "Merge blockers",
-        Some(Assessment::Undetermined) => "Mergeability undetermined",
-        Some(Assessment::NoBlocker) => "No reported merge blockers",
+    let summary = match assess(checks) {
+        Assessment::Queued => "Already queued",
+        Assessment::Blocked => "Merge blockers",
+        Assessment::Undetermined if checks.is_empty() => {
+            "No checks returned · Mergeability undetermined"
+        }
+        Assessment::Undetermined => "Mergeability undetermined",
+        Assessment::NoBlocker => "No reported merge blockers",
     };
     let mut lines = vec![summary.to_owned()];
     for check in checks {

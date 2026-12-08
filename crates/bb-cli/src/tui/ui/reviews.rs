@@ -1,6 +1,5 @@
 use super::{
     Focus, Frame, Line, Paragraph, Rect, State, Theme, Viewport, clean_inline, list, panel, source,
-    tree,
 };
 use crate::tui::{
     review::{Entry, ReviewPage},
@@ -162,9 +161,9 @@ fn entry_line(entry: &Entry) -> String {
                 |n| format!("#{n}"),
             );
             let status = pipeline
-                .state
-                .as_ref()
-                .map_or_else(String::new, |s| format!(" {}", tree::status(s)));
+                .status
+                .as_deref()
+                .map_or_else(String::new, |status| format!(" {}", clean_inline(status)));
             format!("Pipeline {id}{status}")
         },
     );
