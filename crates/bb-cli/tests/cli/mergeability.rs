@@ -83,11 +83,12 @@ async fn schema_validates_all_check_types() -> Result<()> {
     state["state"] = json!("OPEN");
     let mut permission = check("current_user_permission_check", "PASSED", true, false);
     // Unknown additions to a different check type cannot affect queue detection or the output fields.
-    permission["queued"] = json!(true);
-    permission["message"] = json!("unrelated");
+    permission["queued"] = json!("unrelated");
+    permission["message"] = json!({"future":"extension"});
     let mut git = check("git_mergeability_check", "FAILED", true, true);
     git["reason"] = json!("conflicts");
-    git["links"] = json!({"details":{"href":"https://api.bitbucket.org/example/conflicts"}});
+    git["links"] =
+        json!({"details":{"href":"https://api.bitbucket.org/example/conflicts"},"other":[]});
     let mut standard = check("standard_merge_check", "FAILED", true, true);
     standard["check"] = json!({"kind":"minimum_approvals"});
     standard["requirement"] = json!({"minimum_approvals":2});
@@ -165,6 +166,9 @@ async fn queue_blocker_and_uncertainty_have_distinct_priority() -> Result<()> {
     queued["queued"] = json!(true);
     let mut draft = queued_state.clone();
     draft["state"] = json!("DRAFT");
+    let mut future = check("new_check", "FUTURE_STATUS", true, true);
+    future["links"] = json!(["a future format"]);
+    future["check"] = json!(42);
     for (checks, code, queued_row) in [
         (
             vec![check("standard_merge_check", "FAILED", false, false)],
@@ -177,11 +181,7 @@ async fn queue_blocker_and_uncertainty_have_distinct_priority() -> Result<()> {
             None,
         ),
         (vec![unknown.clone()], 8, None),
-        (
-            vec![check("new_check", "FUTURE_STATUS", true, true)],
-            8,
-            None,
-        ),
+        (vec![future], 8, None),
         (vec![], 8, None),
         (vec![draft], 1, None),
         (vec![blocked.clone(), unknown], 1, None),
@@ -197,6 +197,10 @@ async fn queue_blocker_and_uncertainty_have_distinct_priority() -> Result<()> {
             code,
         )?;
         assert_eq!(rows.as_array().context("array")?.len(), checks.len());
+        for (index, native) in checks.iter().enumerate() {
+            assert_eq!(rows[index]["type"], native["type"]);
+            assert_eq!(rows[index]["status"], native["status"]);
+        }
         if let Some(index) = queued_row {
             assert_eq!(rows[index]["isQueued"], true);
         }
@@ -485,16 +489,22 @@ async fn refused_merge_preserves_its_original_error_and_lists_only_current_block
     standard["check"] = json!({"kind":"minimum_approvals"});
     let mut advisory = check("custom_pre_merge_check", "FAILED", false, false);
     advisory["check"] = json!({"name":"advisory policy"});
-    for (reply, blockers) in [
-        (response(&[standard, advisory]), true),
-        (ResponseTemplate::new(500), false),
-        (response(&[]), false),
+    for (status, reply, blockers) in [
+        (403, response(&[standard, advisory]), true),
+        (400, ResponseTemplate::new(500), false),
+        (409, response(&[]), false),
+        (409, response(&[]).set_delay(Duration::from_secs(20)), false),
+        (
+            422,
+            ResponseTemplate::new(429).insert_header("Retry-After", "90"),
+            false,
+        ),
     ] {
         let fixture = Fixture::new().await?;
         Mock::given(method("POST"))
             .and(path(MERGE))
             .respond_with(
-                ResponseTemplate::new(403)
+                ResponseTemplate::new(status)
                     .set_body_json(json!({"error":{"message":"merge refused"}})),
             )
             .expect(1)
@@ -507,15 +517,79 @@ async fn refused_merge_preserves_its_original_error_and_lists_only_current_block
                 .await?,
             1,
         )?;
-        assert_eq!(failure["code"], "permission_denied");
+        assert_eq!(
+            failure["code"],
+            if status == 403 {
+                "permission_denied"
+            } else {
+                "api_error"
+            }
+        );
+        let original = format!("Bitbucket returned {status}: merge refused");
         if blockers {
             let message = failure["message"].as_str().context("message")?;
-            assert!(message.contains("Bitbucket returned 403: merge refused"));
+            assert!(message.contains(&original));
             assert!(message.contains("minimum_approvals"));
             assert!(!message.contains("advisory policy"));
         } else {
-            assert_eq!(failure["message"], "Bitbucket returned 403: merge refused");
+            assert_eq!(failure["message"], original);
         }
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn refused_merge_task_keeps_its_error_and_includes_the_git_blocker() -> Result<()> {
+    let fixture = Fixture::new().await?;
+    Mock::given(method("POST"))
+        .and(path(MERGE))
+        .respond_with(ResponseTemplate::new(202).set_body_json(json!({"task_id":"job"})))
+        .expect(1)
+        .mount(&fixture.server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("{MERGE}/task-status/job")))
+        .respond_with(
+            ResponseTemplate::new(409).set_body_json(json!({"error":{"message":"refs changed"}})),
+        )
+        .expect(1)
+        .mount(&fixture.server)
+        .await;
+    let mut git = check("git_mergeability_check", "FAILED", true, true);
+    git["reason"] = json!("conflicts");
+    mount(&fixture, response(&[git])).await;
+    let failure = error(
+        &fixture
+            .run(&["pr", "merge", "7", "-R", "acme/widgets", "--json", "number"])
+            .await?,
+        1,
+    )?;
+    assert_eq!(failure["code"], "api_error");
+    let message = failure["message"].as_str().context("message")?;
+    assert!(message.contains("Bitbucket returned 409: refs changed"));
+    assert!(message.contains("conflicts"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn human_rows_distinguish_optional_passes_and_advisories_and_escape_messages() -> Result<()> {
+    let fixture = Fixture::new().await?;
+    let mut advisory = check("custom_pre_merge_check", "FAILED", false, false);
+    advisory["check"] = json!({"name":"Policy"});
+    advisory["message"] = json!("review\nneeded");
+    mount(
+        &fixture,
+        response(&[
+            check("current_user_permission_check", "PASSED", false, false),
+            advisory,
+        ]),
+    )
+    .await;
+    let output = fixture.run(COMMAND).await?;
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(
+        String::from_utf8(output.stdout)?,
+        "PASSED\toptional\tcurrent_user_permission_check\nFAILED\tadvisory\tPolicy  review\\nneeded\n"
+    );
     Ok(())
 }

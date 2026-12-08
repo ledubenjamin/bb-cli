@@ -557,14 +557,21 @@ pub(crate) async fn submit_merge(
             .await?;
     }
     let client = app.client().await?;
-    let result = match client.merge_pull_request(repo, id, &payload).await {
-        Ok(submission) => merge::finish(client, repo, id, submission, no_wait, timeout).await,
-        Err(error) => Err(error.into()),
+    let submission = match client.merge_pull_request(repo, id, &payload).await {
+        Ok(submission) => submission,
+        Err(error) => {
+            let error = mergeability::explain_refusal(
+                client,
+                repo,
+                id,
+                error.into(),
+                &[400, 403, 409, 422],
+            )
+            .await;
+            return Err(error);
+        }
     };
-    match result {
-        Ok(outcome) => Ok(outcome),
-        Err(error) => Err(mergeability::explain_refusal(app, repo, id, error).await),
-    }
+    merge::finish(client, repo, id, submission, no_wait, timeout).await
 }
 
 async fn review(app: &App<'_>, args: &PrReviewArgs) -> Result<Outcome> {
