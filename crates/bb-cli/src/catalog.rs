@@ -375,9 +375,12 @@ fn scope_notes(path: &[String]) -> &'static str {
         "pr create" => {
             "Inferring --base additionally requires repository / read:repository:bitbucket. Supply --base to avoid that read."
         }
-        "pr view" => {
-            "Selecting checks additionally requires repository / read:repository:bitbucket on the source repository."
-        }
+        "pr view" => concat!(
+            "Selecting checks additionally requires repository / read:repository:bitbucket on the source repository. ",
+            "Naming mergeability reads checks on the destination PR with its dedicated rate limit. ",
+            "Naming mergeQueueEntry for a queued PR additionally requires repository / read:repository:bitbucket on the destination repository. ",
+            "--json '*' leaves both fields null."
+        ),
         "pr merge" => {
             "Exit 0 verifies MERGED by default. --no-wait returns 0 on acceptance. A queued timeout returns the last queue observation on stdout with exit 8."
         }
