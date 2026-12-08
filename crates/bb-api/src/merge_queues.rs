@@ -5,7 +5,8 @@ use std::{fmt, str::FromStr};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::{BranchName, Client, Error, Method, PullRequestId, RepoRef, models::RunState};
+pub use crate::models::MergeQueueEntry;
+use crate::{BranchName, Client, Error, Method, PullRequestId, RepoRef};
 
 /// A validated merge queue UUID. Both braced and plain UUIDs are accepted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
@@ -59,43 +60,6 @@ pub struct MergeQueue {
     pub name: String,
     /// Native state. Only `ACTIVE` accepts new pull requests.
     pub state: String,
-}
-
-/// Pull request information embedded in a queue entry.
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-pub struct QueuePullRequest {
-    /// Repository-local PR number when supplied.
-    pub id: Option<u64>,
-    /// Pull request title when supplied.
-    pub title: Option<String>,
-}
-
-/// Pipeline information embedded in a queue entry.
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-pub struct QueuePipeline {
-    /// Pipeline UUID used to open the full run.
-    pub uuid: Option<String>,
-    /// Repository-local build number when supplied.
-    pub build_number: Option<u64>,
-    /// State of the validation pipeline when supplied.
-    pub state: Option<RunState>,
-}
-
-/// A current queue member. The service may return partial embedded resources.
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-pub struct MergeQueueEntry {
-    /// One-based position when assigned.
-    pub rank: Option<u64>,
-    /// Native queue status when available.
-    pub status: Option<String>,
-    /// Timestamp at which this pull request entered the queue.
-    pub queued_on: Option<String>,
-    /// Most recent activity timestamp.
-    pub last_activity_on: Option<String>,
-    /// The associated pull request.
-    pub pullrequest: Option<QueuePullRequest>,
-    /// The validation pipeline, if assigned.
-    pub pipeline: Option<QueuePipeline>,
 }
 
 impl Client {

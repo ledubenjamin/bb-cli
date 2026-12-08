@@ -112,6 +112,9 @@ async fn view_resolves_uuid_name_and_only_queue_with_partial_resources() -> Resu
         .mount(&fixture.server)
         .await;
     let contract = schema(&fixture, "view").await?;
+    let run_schema = &contract["outputSchema"]["$defs"]["RunSummary"]["properties"];
+    assert!(run_schema.get("number").is_some());
+    assert!(run_schema.get("buildNumber").is_none());
     for selector in [Some(QUEUE), Some("main queue"), None] {
         let mut args = vec!["queue", "view", "-R", REPO, "--json", "*"];
         args.extend(selector);
@@ -343,7 +346,59 @@ async fn add_previews_and_submits_the_selected_merge_once() -> Result<()> {
     assert!(jsonschema::is_valid(&contract["dryRunOutputSchema"], &plan));
     let result = data(&fixture.run(&command).await?, 0)?;
     assert_eq!(result["state"], "OPEN");
+    assert_eq!(result["isInMergeQueue"], true);
+    assert_eq!(result["mergeStatus"], "queued");
     assert_eq!(result["number"], 7);
     assert!(jsonschema::is_valid(&contract["outputSchema"], &result));
+    Ok(())
+}
+
+#[tokio::test]
+async fn add_reports_an_immediate_merge_if_queue_configuration_changed() -> Result<()> {
+    let fixture = Fixture::new().await?;
+    Mock::given(method("GET"))
+        .and(path(PR))
+        .respond_with(ResponseTemplate::new(200).set_body_json(pull_request("OPEN")))
+        .with_priority(1)
+        .up_to_n_times(1)
+        .mount(&fixture.server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(PR))
+        .respond_with(ResponseTemplate::new(200).set_body_json(pull_request("MERGED")))
+        .expect(1)
+        .mount(&fixture.server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(QUEUES))
+        .and(query_param("target_branch", "main"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"values":[queue(QUEUE,"main")]})),
+        )
+        .expect(1)
+        .mount(&fixture.server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(format!("{PR}/merge")))
+        .and(body_json(json!({"close_source_branch":false})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(pull_request("MERGED")))
+        .expect(1)
+        .mount(&fixture.server)
+        .await;
+    let result = data(
+        &fixture
+            .run(&[
+                "queue",
+                "add",
+                "7",
+                "-R",
+                REPO,
+                "--json",
+                "mergeStatus,state",
+            ])
+            .await?,
+        0,
+    )?;
+    assert_eq!(result, json!({"mergeStatus":"merged", "state":"MERGED"}));
     Ok(())
 }

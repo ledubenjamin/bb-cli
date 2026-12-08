@@ -5,8 +5,8 @@ use bb_api::{
     models::RunState,
 };
 use schemars::JsonSchema;
-use serde::Serialize;
-use serde_json::json;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 
 use crate::{
     app::App,
@@ -32,16 +32,20 @@ struct PullRequestSummary {
     title: Option<String>,
 }
 
-#[derive(Debug, Serialize, JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
 struct RunSummary {
     uuid: Option<String>,
+    #[serde(rename(deserialize = "build_number"))]
+    #[schemars(rename = "number")]
     number: Option<u64>,
     state: Option<RunState>,
 }
 
-impl From<MergeQueueEntry> for QueueEntryView {
-    fn from(entry: MergeQueueEntry) -> Self {
-        Self {
+impl TryFrom<MergeQueueEntry> for QueueEntryView {
+    type Error = serde_json::Error;
+
+    fn try_from(entry: MergeQueueEntry) -> Result<Self, Self::Error> {
+        Ok(Self {
             rank: entry.rank,
             status: entry.status,
             queued_at: entry.queued_on,
@@ -50,12 +54,11 @@ impl From<MergeQueueEntry> for QueueEntryView {
                 number: pr.id,
                 title: pr.title,
             }),
-            run: entry.pipeline.map(|run| RunSummary {
-                uuid: run.uuid,
-                number: run.build_number,
-                state: run.state,
-            }),
-        }
+            run: entry
+                .pipeline
+                .map(|run| serde_json::from_value(Value::Object(run)))
+                .transpose()?,
+        })
     }
 }
 
@@ -74,7 +77,7 @@ pub(crate) async fn execute(app: &App<'_>, command: &QueueCommand) -> Result<Out
             let queue = destination_queue(app.client().await?, &repo, id).await?;
             if queue.state != "ACTIVE" {
                 bail!(
-                    "merge queue '{}' ({}) is {}; an ACTIVE queue is required",
+                    "merge queue {:?} ({}) has state {:?}; an ACTIVE queue is required",
                     queue.name,
                     queue.uuid,
                     queue.state
@@ -106,7 +109,10 @@ pub(crate) async fn execute(app: &App<'_>, command: &QueueCommand) -> Result<Out
             let entries = client
                 .merge_queue_entries(repo, id, list.limit as usize)
                 .await?;
-            let rows: Vec<_> = entries.into_iter().map(QueueEntryView::from).collect();
+            let rows: Vec<_> = entries
+                .into_iter()
+                .map(QueueEntryView::try_from)
+                .collect::<Result<_, _>>()?;
             Outcome::resource(Kind::QueueEntry, rows)
         }
         QueueCommand::Remove { pr, queue } => {
@@ -174,12 +180,12 @@ async fn matching_queue(
     );
     if let Some(selector) = selector {
         use std::fmt::Write;
-        write!(scope, " matching '{selector}'")?;
+        write!(scope, " matching {selector:?}")?;
     }
     if matches.len() > 1 {
         let names = matches
             .iter()
-            .map(|q| format!("{} ({})", q.name, q.uuid))
+            .map(|q| format!("{:?} ({})", q.name, q.uuid))
             .collect::<Vec<_>>();
         bail!("multiple merge queues for {scope}: {}", names.join(", "));
     }

@@ -161,6 +161,7 @@ from `queue list`. Both list commands support `--limit` across pages.
 submitting the merge. The branch determines the queue. Bitbucket exposes the
 same operation for queueing and merging. If the PR is retargeted or the queue is
 disabled between the check and submission, Bitbucket can merge the PR directly.
+Select `--json number,mergeStatus,isInMergeQueue` to see the observed outcome.
 
 `queue remove` detects the queue from the PR's destination unless given
 `--queue UUID`. Confirm the removal with `--yes` in scripts. A successful

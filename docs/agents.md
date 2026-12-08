@@ -44,6 +44,8 @@ Action bodies retain REST names. Credentials and secured variable values are red
 an array of entries with a one-based `rank`, native `status`, `queuedAt`,
 `lastActivityAt`, `pullRequest` and `run`. Embedded PRs and pipelines can be
 partial. A `null` run means Bitbucket supplied no validation pipeline.
+`queue add` returns the same merge result as `pr merge --no-wait`. An accepted
+request can have `mergeStatus` of `accepted`, `queued`, or `merged`.
 `queue remove` returns action status `planned` in a dry run and `requested`
 after Bitbucket acknowledges the asynchronous removal.
 

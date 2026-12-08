@@ -509,11 +509,26 @@ pub(crate) enum MergeAction<'a> {
 }
 
 pub(crate) async fn submit_merge(
-    app: &App<'_>, repo: &RepoRef, id: PullRequestId, action: MergeAction<'_>,
+    app: &App<'_>,
+    repo: &RepoRef,
+    id: PullRequestId,
+    action: MergeAction<'_>,
 ) -> Result<Outcome> {
     let (operation, options, delete_branch, no_wait, timeout) = match action {
-        MergeAction::PullRequest(args) => ("pr merge", &args.options, args.delete_branch, args.no_wait, args.timeout),
-        MergeAction::Enqueue(options) => ("queue add", options, false, true, crate::args::DEFAULT_MERGE_TIMEOUT),
+        MergeAction::PullRequest(args) => (
+            "pr merge",
+            &args.options,
+            args.delete_branch,
+            args.no_wait,
+            args.timeout,
+        ),
+        MergeAction::Enqueue(options) => (
+            "queue add",
+            options,
+            false,
+            true,
+            crate::args::DEFAULT_MERGE_TIMEOUT,
+        ),
     };
     let mut payload = json!({"close_source_branch":delete_branch});
     if let Some(strategy) = options.selected_strategy() {
