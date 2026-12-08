@@ -82,7 +82,7 @@ See the [terminal guide](terminal.md) for navigation, account isolation, offline
 | `pr` | list, view, create, edit, checkout, diff, close, reopen, ready, merge, mergeable, review, comment, status, checks |
 | `pr comments` | list, delete, resolve, reopen |
 | `pr task` | list, create, complete, reopen |
-| `queue` | List repository merge queues, inspect members, submit a PR and request its removal |
+| `queue` | list, view, add, remove |
 | `branch` | list, create, delete, set-default, rebase |
 | `branch protect` | list, view, add, edit, remove |
 | `commit` | diff, status |
@@ -139,7 +139,7 @@ bb variable list -R acme/widgets --deployment production --json key,secured
 
 `bb pr merge` submits the merge once and waits up to 300 seconds for a verified `MERGED` PR. Use `--timeout 0` to wait indefinitely. If the PR is still in a merge queue at the deadline, the command prints the last queue observation and exits with 8. Select `--json number,state,isInMergeQueue,queueRank,queueStatus` to read its one-based rank and native queue status. If the PR leaves the queue without merging, the command exits with 1 and prints Bitbucket's reason.
 
-`--no-wait` returns 0 when Bitbucket accepts an asynchronous request. It reads the PR once for its current state. A queued PR has `state: OPEN`, `isInMergeQueue: true`, and `mergeStatus: queued`. An accepted request without confirmed queue membership has `mergeStatus: accepted`. A synchronous merge still returns the verified PR. After a timeout or Ctrl+C, use `bb pr view` to check the PR before retrying. The remote operation may continue.
+`--no-wait` returns 0 when Bitbucket accepts an asynchronous request. It reads the PR once for its current state. A queued PR has `state: OPEN`, `isInMergeQueue: true`, and `mergeStatus: queued`. An accepted request without confirmed queue membership has `mergeStatus: accepted`. A synchronous merge still returns the verified PR. If Bitbucket supplies an unsafe task link, the command reports that the merge was accepted and exits with 1. Inspect the PR before retrying after a timeout, Ctrl+C, or an unusable task link. The remote operation may continue.
 
 `pr checks` shows build statuses for the head commit. Use `pr mergeable` to inspect permissions, conflicts, review requirements, custom check results, and queue state. It reads the destination PR using the `pullrequest` scope, including for forks. Reading these results never triggers a custom check. Bitbucket gives this endpoint its own rate limit. Add `--skip-expensive-checks` for a partial evaluation that omits Git conflict detection and the maximum-commits-behind check.
 
@@ -169,6 +169,7 @@ submitting the merge. The branch determines the queue. Bitbucket exposes the
 same operation for queueing and merging. If the PR is retargeted or the queue is
 disabled between the check and submission, Bitbucket can merge the PR directly.
 Select `--json number,mergeStatus,isInMergeQueue` to see the observed outcome.
+If Bitbucket already reports the PR as merged, `bb` also writes a warning to stderr.
 
 `queue remove` detects the queue from the PR's destination unless given
 `--queue UUID`. Confirm the removal with `--yes` in scripts. A successful
