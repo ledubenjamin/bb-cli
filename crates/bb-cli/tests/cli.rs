@@ -649,6 +649,7 @@ async fn pr_list_detects_issue_keys_in_order_and_filters_exact_project_keys() ->
         pr_with_keys("fix/APP-9_APP-2-APP-9", "Fix"),
         pr_with_keys("feature/copy", "[OPS2-3] UTF-8, SHA-256 and CVE-2026"),
         pr_with_keys("feat/OPS2-4", "APP-7 and OPS2-4, then APP-7"),
+        pr_with_keys("feature_MY_PROJ-12", "MY_PROJ-12 and PROJ-5"),
         pr_with_keys(
             "feat/app-1",
             "app-2 App-3 mixAPP-4 APP-5x ÅAPP-6 A-7 2APP-8",
@@ -657,7 +658,7 @@ async fn pr_list_detects_issue_keys_in_order_and_filters_exact_project_keys() ->
     Mock::given(method("GET"))
         .and(path("/2.0/repositories/acme/widgets/pullrequests"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({"values":prs})))
-        .expect(3)
+        .expect(4)
         .mount(&fixture.server)
         .await;
     let args = [
@@ -670,23 +671,27 @@ async fn pr_list_detects_issue_keys_in_order_and_filters_exact_project_keys() ->
         "--jq",
         "map(.issueKeys)",
     ];
+    let all_keys = json!([
+        ["APP-9", "APP-2"],
+        ["OPS2-3", "UTF-8", "SHA-256", "CVE-2026"],
+        ["OPS2-4", "APP-7"],
+        ["MY_PROJ-12", "PROJ-5"],
+        []
+    ]);
+    assert_eq!(data(&fixture.run(&args).await?, 0)?, all_keys);
     assert_eq!(
-        data(&fixture.run(&args).await?, 0)?,
+        with_projects(&fixture, &args, " APP , OPS2,APP,utf,MY_PROJ ").await?,
         json!([
             ["APP-9", "APP-2"],
-            ["OPS2-3", "UTF-8", "SHA-256", "CVE-2026"],
+            ["OPS2-3"],
             ["OPS2-4", "APP-7"],
+            ["MY_PROJ-12"],
             []
         ])
     );
-    assert_eq!(
-        with_projects(&fixture, &args, " APP , OPS2,APP,utf ").await?,
-        json!([["APP-9", "APP-2"], ["OPS2-3"], ["OPS2-4", "APP-7"], []])
-    );
-    assert_eq!(
-        with_projects(&fixture, &args, "").await?,
-        json!([[], [], [], []])
-    );
+    for empty in ["", " , , "] {
+        assert_eq!(with_projects(&fixture, &args, empty).await?, all_keys);
+    }
     Ok(())
 }
 
