@@ -22,6 +22,8 @@ mod merge;
 mod merge_queues;
 #[path = "cli/mergeability.rs"]
 mod mergeability;
+#[path = "cli/pr_view_enrichments.rs"]
+mod pr_view_enrichments;
 
 struct Fixture {
     directory: TempDir,
