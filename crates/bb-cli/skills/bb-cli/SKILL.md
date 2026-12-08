@@ -38,7 +38,7 @@ inject `BB_TOKEN`; there is no plaintext credential fallback.
 ## Pull requests
 
 ```sh
-bb pr list -R acme/widgets --non-interactive --json number,title,headRefName
+bb pr list -R acme/widgets --non-interactive --json number,title,headRefName,issueKeys
 bb schema pr view
 bb pr view 42 -R acme/widgets --non-interactive --json number,title,body,files,checks
 bb pr mergeable 42 -R acme/widgets --json type,status,blocking,kind,reason,isQueued
@@ -50,6 +50,11 @@ Use `pr checks` for head-commit builds and `pr mergeable` for merge blockers.
 Read the check array on exit 1 (confirmed blocker) or 8 (queued or undetermined).
 Advisory failures can return 0. Bitbucket can discover further blockers during
 the actual merge. `--skip-expensive-checks` gives partial coverage.
+
+`issueKeys` lists keys detected in the source branch, then the PR title.
+`bb branch list --json name,issueKeys` also covers branches without a PR.
+Set `BB_JIRA_PROJECT_KEYS=APP,OPS` to limit matches to known projects. Treat
+these as text matches. The CLI does not verify issues or links with Jira.
 
 Replace example repositories and IDs with the task's actual values. Put multiline
 descriptions and comments in a UTF-8 file and use `--body-file`; preserve literal

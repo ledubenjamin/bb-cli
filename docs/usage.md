@@ -181,12 +181,15 @@ the entry leaves the queue.
 bb schema pr merge
 bb pr list --json                 # Discover fields offline; no action executes
 bb pr list -R acme/widgets --json number,title
+BB_JIRA_PROJECT_KEYS=APP,OPS bb branch list -R acme/widgets --json name,issueKeys
 bb pr list -R acme/widgets --json number,title --jq '.[] | "#\(.number) \(.title)"'
 bb api 'repositories/{workspace}/{repo}/pullrequests' -R acme/widgets \
   --paginate --slurp --jq '[.[].values[].id]'
 ```
 
 `--json '*'` selects all documented fields. `pr view` loads comments/files/tasks/checks only when selected; `run view` similarly loads steps. On list and mutation results those enrichment fields are `null`. Prefer explicit selections to avoid extra API calls. `--jq` is embedded through jaq and never launches a process; its JSON subset is documented in the [agent contract](agents.md).
+
+Select `issueKeys` on a PR or branch to find Jira keys in its source branch name and, for a PR, its title. The CLI returns distinct keys in first-seen order without contacting Jira. The optional comma-separated `BB_JIRA_PROJECT_KEYS` filter can exclude matches such as `UTF-8`.
 
 Results go to stdout; progress and errors go to stderr. With `--json`, errors are JSON objects. Empty lists are `[]`. No colors or progress are added to structured stdout. Set `BB_PROMPT_DISABLED=true` or `--non-interactive` for automation; a non-terminal stdin also disables confirmation prompts. Destructive deletion/revocation operations require `--yes`.
 
