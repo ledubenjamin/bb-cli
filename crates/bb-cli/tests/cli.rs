@@ -36,6 +36,7 @@ impl Fixture {
             "BB_REPO",
             "BB_WORKSPACE",
             "BB_CONTEXT",
+            "BB_JIRA_PROJECT_KEYS",
             "BITBUCKET_REPO_FULL_NAME",
             "BB_OAUTH_CLIENT_ID",
             "BB_OAUTH_CLIENT_SECRET",
@@ -611,6 +612,214 @@ async fn pr_list_normalizes_states_and_embeds_jq() -> Result<()> {
     Ok(())
 }
 
+fn pr_with_keys(branch: &str, title: &str) -> Value {
+    let mut pr = pull_request("OPEN");
+    pr["source"]["branch"]["name"] = json!(branch);
+    pr["title"] = json!(title);
+    pr["description"] = json!("BODY-1");
+    pr["destination"]["branch"]["name"] = json!("BASE-2");
+    pr["source"]["commit"]["message"] = json!("COMMIT-3");
+    pr
+}
+
+async fn with_projects(fixture: &Fixture, args: &[&str], projects: &str) -> Result<Value> {
+    let output = fixture
+        .command(args)
+        .env("BB_JIRA_PROJECT_KEYS", projects)
+        .output()
+        .await?;
+    data(&output, 0)
+}
+
+fn assert_issue_keys_schema(schema: &Value, mut output: Value, pointer: &str) -> Result<()> {
+    let validator = jsonschema::validator_for(&schema["outputSchema"])?;
+    assert!(validator.is_valid(&output));
+    *output.pointer_mut(pointer).context("missing issueKeys")? = json!([42]);
+    assert!(
+        !validator.is_valid(&output),
+        "schema accepted a numeric issue key at {pointer}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn pr_list_detects_issue_keys_in_order_and_filters_exact_project_keys() -> Result<()> {
+    let fixture = Fixture::new().await?;
+    let prs = [
+        pr_with_keys("fix/APP-9_APP-2-APP-9", "Fix"),
+        pr_with_keys("feature/copy", "[OPS2-3] UTF-8, SHA-256 and CVE-2026"),
+        pr_with_keys("feat/OPS2-4", "APP-7 and OPS2-4, then APP-7"),
+        pr_with_keys(
+            "feat/app-1",
+            "app-2 App-3 mixAPP-4 APP-5x ÅAPP-6 A-7 2APP-8",
+        ),
+    ];
+    Mock::given(method("GET"))
+        .and(path("/2.0/repositories/acme/widgets/pullrequests"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"values":prs})))
+        .expect(3)
+        .mount(&fixture.server)
+        .await;
+    let args = [
+        "pr",
+        "list",
+        "-R",
+        "acme/widgets",
+        "--json",
+        "issueKeys",
+        "--jq",
+        "map(.issueKeys)",
+    ];
+    assert_eq!(
+        data(&fixture.run(&args).await?, 0)?,
+        json!([
+            ["APP-9", "APP-2"],
+            ["OPS2-3", "UTF-8", "SHA-256", "CVE-2026"],
+            ["OPS2-4", "APP-7"],
+            []
+        ])
+    );
+    assert_eq!(
+        with_projects(&fixture, &args, " APP , OPS2,APP,utf ").await?,
+        json!([["APP-9", "APP-2"], ["OPS2-3"], ["OPS2-4", "APP-7"], []])
+    );
+    assert_eq!(
+        with_projects(&fixture, &args, "").await?,
+        json!([[], [], [], []])
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn pr_view_and_both_status_commands_return_filtered_issue_keys() -> Result<()> {
+    let fixture = Fixture::new().await?;
+    let mine = pr_with_keys("feat/OPS-2", "UTF-8 and APP-3");
+    let review = pr_with_keys("fix/CVE-2026", "Review APP-4");
+    Mock::given(method("GET"))
+        .and(path("/2.0/repositories/acme/widgets/pullrequests/7"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(&mine))
+        .expect(1)
+        .mount(&fixture.server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/2.0/user"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"uuid":"{actor}"})))
+        .expect(2)
+        .mount(&fixture.server)
+        .await;
+    for (field, pr) in [("author.uuid", mine), ("reviewers.uuid", review)] {
+        Mock::given(method("GET"))
+            .and(path("/2.0/repositories/acme/widgets/pullrequests"))
+            .and(query_param(
+                "q",
+                format!(r#"state = "OPEN" AND {field} = "{{actor}}""#),
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"values":[pr]})))
+            .expect(2)
+            .mount(&fixture.server)
+            .await;
+    }
+    let view = with_projects(
+        &fixture,
+        &[
+            "pr",
+            "view",
+            "7",
+            "-R",
+            "acme/widgets",
+            "--json",
+            "issueKeys",
+        ],
+        "APP,OPS",
+    )
+    .await?;
+    assert_eq!(view, json!({"issueKeys":["OPS-2","APP-3"]}));
+    for command in [&["pr", "status"][..], &["status"]] {
+        let args = [command, &["-R", "acme/widgets", "--json", "*"]].concat();
+        let status = with_projects(&fixture, &args, "APP,OPS").await?;
+        assert_eq!(
+            status["createdByMe"][0]["issueKeys"],
+            json!(["OPS-2", "APP-3"])
+        );
+        assert_eq!(status["reviewRequested"][0]["issueKeys"], json!(["APP-4"]));
+        let schema_args = [&["schema"][..], command].concat();
+        let schema = data(&fixture.run(&schema_args).await?, 0)?;
+        assert_issue_keys_schema(&schema, status.clone(), "/createdByMe/0/issueKeys")?;
+        assert_issue_keys_schema(&schema, status, "/reviewRequested/0/issueKeys")?;
+    }
+    assert_eq!(
+        fixture
+            .server
+            .received_requests()
+            .await
+            .context("missing requests")?
+            .len(),
+        7
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn branch_issue_keys_use_only_the_branch_name_and_preserve_creation_fields() -> Result<()> {
+    let fixture = Fixture::new().await?;
+    let branch = json!({
+        "name":"fix/APP-23_UTF-8","target":{"hash":"abc","message":"Fix APP-99"},
+        "merge_strategies":["merge_commit"], "links":{"self":{"href":"https://bitbucket.org/"}}
+    });
+    let branches = "/2.0/repositories/acme/widgets/refs/branches";
+    Mock::given(method("GET"))
+        .and(path(branches))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"values":[branch]})))
+        .expect(1)
+        .mount(&fixture.server)
+        .await;
+    let values = with_projects(
+        &fixture,
+        &["branch", "list", "-R", "acme/widgets", "--json", "*"],
+        "APP",
+    )
+    .await?;
+    assert_eq!(values[0]["issueKeys"], json!(["APP-23"]));
+    assert_eq!(values[0]["mergeStrategies"], json!(["merge_commit"]));
+    let schema = data(&fixture.run(&["schema", "branch", "list"]).await?, 0)?;
+    assert_issue_keys_schema(&schema, values, "/0/issueKeys")?;
+
+    Mock::given(method("POST"))
+        .and(path(branches))
+        .respond_with(ResponseTemplate::new(201).set_body_json(&branch))
+        .expect(1)
+        .mount(&fixture.server)
+        .await;
+    let created = with_projects(
+        &fixture,
+        &[
+            "branch",
+            "create",
+            "fix/APP-23_UTF-8",
+            "--from",
+            "abc",
+            "-R",
+            "acme/widgets",
+            "--json",
+            "*",
+        ],
+        "APP",
+    )
+    .await?;
+    assert_eq!(created["issueKeys"], json!(["APP-23"]));
+    assert_eq!(created["links"], branch["links"]);
+    assert_eq!(
+        fixture
+            .server
+            .received_requests()
+            .await
+            .context("missing requests")?
+            .len(),
+        2
+    );
+    Ok(())
+}
+
 #[tokio::test]
 async fn inline_comments_send_exact_cloud_coordinates() -> Result<()> {
     let fixture = Fixture::new().await?;
@@ -1024,6 +1233,7 @@ async fn advertised_schemas_validate_actual_list_and_detail_outputs() -> Result<
             .map(|e| e.to_string())
             .collect::<Vec<_>>()
     );
+    assert_issue_keys_schema(&schema, value, "/0/issueKeys")?;
     let schema = data(&fixture.run(&["schema", "pr", "create"]).await?, 0)?;
     let value = data(
         &fixture

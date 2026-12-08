@@ -41,6 +41,7 @@ Reference: `https://github.com/avivsinai/bitbucket-cli`, MIT, Aviv Sinai. The ne
 | Browser/rate limits/completion | `browse`, `status rate-limit`, `completion` | Rate-limit headers reflect an actual read response |
 | Data Center | Out of scope | No Cloud-to-DC fallback |
 | MCP, extension/skill management | Out of scope | CLI's machine contract is the integration surface |
-| Issues, Wiki, Jira | Out of scope | Cloud Issues/Wiki removal makes a legacy issue port inappropriate |
+| Detected Jira issue keys | PR and branch JSON `issueKeys` | Source branch name, then PR title when present. Local detection makes no Jira request. |
+| Issues and Wiki | Out of scope | Cloud Issues/Wiki removal makes a legacy issue port inappropriate |
 
 Cloud's [changelog](https://developer.atlassian.com/cloud/bitbucket/changelog/) records Issues removal in August 2026, bearer authentication for API tokens, and removal of the old `merge` query parameter for diffs in September 2026. This implementation does not send that removed diff parameter or depend on removed issue endpoints.

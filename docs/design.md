@@ -57,7 +57,9 @@ Git discovery falls back to a context when there is no repository. A malformed G
 
 ## Scope and tradeoffs
 
-The executable follows `gh` command conventions but does not claim flag-for-flag compatibility with either `gh` or the Go `bkt` client. It targets Cloud 2.0 only. It includes a terminal pipeline explorer; it does not bundle MCP, extension management, hosted OAuth infrastructure, issue tracking, or Jira automation.
+The executable follows `gh` command conventions but does not claim flag-for-flag compatibility with either `gh` or the Go `bkt` client. It targets Cloud 2.0 only. It includes a terminal pipeline explorer. MCP, extension management, hosted OAuth infrastructure, and issue tracking are outside its scope.
+
+The CLI detects Jira keys locally from branch names and PR titles. Its shared detector applies the optional `BB_JIRA_PROJECT_KEYS` filter when building output. This uses the existing Bitbucket response and requires no Jira connection, credentials, or additional scopes.
 
 Public JSON is versioned by `schemaVersion` in discovery, not by wrapping every result. Native states and IDs remain available alongside normalized fields. Optional enrichments are explicit to control API cost. The low-level `api` command provides an escape hatch when Cloud evolves.
 

@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+- PR and branch JSON now includes `issueKeys` detected locally in branch names
+  and PR titles. Use `BB_JIRA_PROJECT_KEYS` to limit matches to known projects.
+
 ## [0.1.3] - 2026-11-10
 
 First release from the public repository's new history. This entry describes
