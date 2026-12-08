@@ -174,6 +174,9 @@ pub struct PullRequest {
     /// Whether this is a draft.
     #[serde(default)]
     pub draft: bool,
+    /// Whether Bitbucket reports the pull request in a merge queue.
+    #[serde(default)]
+    pub queued: bool,
     /// Author.
     #[serde(default)]
     pub author: User,
@@ -196,6 +199,62 @@ pub struct PullRequest {
     /// Last modification timestamp.
     #[serde(default)]
     pub updated_on: String,
+}
+
+/// A pull request's position and progress in a Bitbucket merge queue.
+///
+/// Embedded resources can be partial. For example, a task may return only the
+/// pull request number and title. Keep the fields supplied by Bitbucket.
+///
+/// ```
+/// use bb_api::models::MergeQueueEntry;
+/// let entry: MergeQueueEntry = serde_json::from_str(
+///     r#"{"rank":1,"status":"PROCESSING","pullrequest":{"id":7}}"#,
+/// )?;
+/// assert_eq!(entry.rank, Some(1));
+/// assert!(entry.pipeline.is_none());
+/// # Ok::<(), serde_json::Error>(())
+/// ```
+#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
+pub struct MergeQueueEntry {
+    /// One-based position in the queue, when reported.
+    pub rank: Option<u64>,
+    /// Native queue status, including values introduced by the service.
+    pub status: Option<String>,
+    /// Timestamp when the pull request entered the queue.
+    pub queued_on: Option<String>,
+    /// Timestamp of the last queue activity.
+    pub last_activity_on: Option<String>,
+    /// Reference to the merge queue holding the entry.
+    pub merge_queue: Option<serde_json::Map<String, serde_json::Value>>,
+    /// Pipeline associated with the entry, when one has started.
+    pub pipeline: Option<serde_json::Map<String, serde_json::Value>>,
+    /// Pull request fields included in this particular response.
+    pub pullrequest: Option<PullRequestSnapshot>,
+}
+
+/// A partial PR as returned by merge queues and merge observations.
+/// Missing fields stay absent, and additional native fields are retained.
+#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
+pub struct PullRequestSnapshot {
+    /// Repository-local number, if included.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<u64>,
+    /// Title, if included.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// Native lifecycle state, if included.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state: Option<PullRequestState>,
+    /// Queue membership, if included.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub queued: Option<bool>,
+    /// Bitbucket's reason for closing the PR, when supplied.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// Other PR fields supplied by the endpoint.
+    #[serde(flatten)]
+    pub fields: serde_json::Map<String, serde_json::Value>,
 }
 
 /// Markdown text in Bitbucket's content representation.

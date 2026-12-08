@@ -5,6 +5,7 @@ enum Kind {
     Invalid,
     Transport,
     Http(u16),
+    Api,
     Decode,
     Io,
 }
@@ -40,6 +41,10 @@ impl Error {
 
     pub(crate) fn http(status: u16, message: impl Into<String>) -> Self {
         Self::new(Kind::Http(status), message)
+    }
+
+    pub(crate) fn api(message: impl Into<String>) -> Self {
+        Self::new(Kind::Api, message)
     }
 
     /// Returns the HTTP status when the server rejected the request.

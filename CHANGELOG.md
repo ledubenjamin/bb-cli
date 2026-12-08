@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- `bb pr merge` follows Bitbucket's asynchronous task link, reports queue rank
+  and status on timeout, and shows the service's reason when a queued merge fails.
+  The default waits for a verified merge. Use `--no-wait` to return on acceptance.
+  Pull requests expose `isInMergeQueue` in JSON.
+
 ## [0.1.3] - 2026-11-10
 
 First release from the public repository's new history. This entry describes

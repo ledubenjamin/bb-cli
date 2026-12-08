@@ -11,6 +11,7 @@ use crate::pipeline_status;
 pub enum Kind {
     Repository,
     PullRequest,
+    Merge,
     User,
     Branch,
     Comment,
@@ -45,6 +46,7 @@ struct PrView {
     state: String,
     native_state: models::PullRequestState,
     is_draft: bool,
+    is_in_merge_queue: bool,
     author: Actor,
     reviewers: Vec<Actor>,
     participants: Vec<models::Participant>,
@@ -60,6 +62,25 @@ struct PrView {
     files: Option<Vec<models::DiffStat>>,
     tasks: Option<Vec<models::Task>>,
     checks: Option<Vec<models::Check>>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+enum MergeStatus {
+    Accepted,
+    Queued,
+    Merged,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+struct MergeView<'a> {
+    // Task snapshots can contain only a subset of the ordinary PR fields.
+    #[serde(flatten)]
+    pull_request: Option<PrView>,
+    merge_status: MergeStatus,
+    queue_rank: Option<u64>,
+    queue_status: Option<&'a str>,
 }
 #[derive(Debug, Serialize, JsonSchema)]
 struct Actor {
@@ -207,19 +228,14 @@ pub fn camel_value(value: Value) -> Value {
 
 impl From<models::PullRequest> for PrView {
     fn from(pr: models::PullRequest) -> Self {
-        let state = match pr.state {
-            models::PullRequestState::Open => "OPEN",
-            models::PullRequestState::Merged => "MERGED",
-            models::PullRequestState::Declined | models::PullRequestState::Superseded => "CLOSED",
-            _ => "UNKNOWN",
-        };
         Self {
             number: pr.id,
             title: pr.title,
             body: pr.description,
-            state: state.into(),
+            state: pr_state(pr.state).into(),
             native_state: pr.state,
             is_draft: pr.draft,
+            is_in_merge_queue: pr.queued,
             author: pr.author.into(),
             reviewers: pr.reviewers.into_iter().map(Into::into).collect(),
             participants: pr.participants,
@@ -241,6 +257,64 @@ impl From<models::PullRequest> for PrView {
             checks: None,
         }
     }
+}
+
+fn pr_state(state: models::PullRequestState) -> &'static str {
+    match state {
+        models::PullRequestState::Open => "OPEN",
+        models::PullRequestState::Merged => "MERGED",
+        models::PullRequestState::Declined | models::PullRequestState::Superseded => "CLOSED",
+        _ => "UNKNOWN",
+    }
+}
+
+/// Build a merge result from a PR read or the last task snapshot at the deadline.
+pub fn merge_result(
+    id: bb_api::PullRequestId,
+    pr: Option<&models::PullRequestSnapshot>,
+    entry: Option<&models::MergeQueueEntry>,
+    code: u8,
+) -> Result<Outcome> {
+    let queued = entry.is_some() || pr.and_then(|pr| pr.queued) == Some(true);
+    let status = if matches!(
+        pr.and_then(|pr| pr.state),
+        Some(models::PullRequestState::Merged)
+    ) {
+        MergeStatus::Merged
+    } else if queued {
+        MergeStatus::Queued
+    } else {
+        MergeStatus::Accepted
+    };
+    let snapshot = pr.or_else(|| entry?.pullrequest.as_ref());
+    // Only complete PRs have the metadata required by the regular PR view.
+    let full = snapshot
+        .map(serde_json::to_value)
+        .transpose()?
+        .and_then(|native| serde_json::from_value::<models::PullRequest>(native).ok());
+    let mut value = serde_json::to_value(MergeView {
+        pull_request: full.map(PrView::from),
+        merge_status: status,
+        queue_rank: entry.and_then(|entry| entry.rank),
+        queue_status: entry.and_then(|entry| entry.status.as_deref()),
+    })?;
+    value["number"] = json!(id);
+    if let Some(title) = snapshot.and_then(|pr| pr.title.as_deref()) {
+        value["title"] = json!(title);
+    }
+    let state = pr
+        .and_then(|pr| pr.state)
+        .or_else(|| queued.then_some(models::PullRequestState::Open));
+    if let Some(state) = state {
+        value["state"] = json!(pr_state(state));
+        value["nativeState"] = json!(state);
+    }
+    if queued || pr.is_some() {
+        value["isInMergeQueue"] = json!(queued);
+    }
+    let mut outcome = Outcome::new(Kind::Merge, value);
+    outcome.code = code;
+    Ok(outcome)
 }
 
 pub fn normalize(kind: Kind, value: Value) -> Result<Value> {
@@ -350,6 +424,7 @@ fn camel_schema(value: &mut Value) {
 pub fn schema(kind: Kind) -> Value {
     let schema = match kind {
         Kind::PullRequest => schema_for!(PrView),
+        Kind::Merge => schema_for!(MergeView),
         Kind::Repository => schema_for!(RepoView),
         Kind::User => schema_for!(Actor),
         Kind::Branch => schema_for!(models::Branch),
@@ -493,6 +568,17 @@ fn render_sync(outcome: Outcome, json_fields: Option<&str>, jq: Option<&str>) ->
         for value in values {
             let columns: &[&str] = match outcome.kind {
                 Kind::PullRequest => &["number", "title", "state", "headRefName", "url"],
+                Kind::Merge if value["mergeStatus"] == "merged" => {
+                    &["number", "title", "state", "headRefName", "url"]
+                }
+                Kind::Merge => &[
+                    "number",
+                    "title",
+                    "state",
+                    "headRefName",
+                    "url",
+                    "mergeStatus",
+                ],
                 Kind::Repository => &["nameWithOwner", "description", "url"],
                 Kind::Favorite => &["repository"],
                 Kind::Skill => &[
@@ -519,7 +605,7 @@ fn render_sync(outcome: Outcome, json_fields: Option<&str>, jq: Option<&str>) ->
                 serde_json::to_writer_pretty(&mut out, value)?;
                 writeln!(out)?;
             } else {
-                writeln!(
+                write!(
                     out,
                     "{}",
                     columns
@@ -528,6 +614,15 @@ fn render_sync(outcome: Outcome, json_fields: Option<&str>, jq: Option<&str>) ->
                         .collect::<Vec<_>>()
                         .join("\t")
                 )?;
+                if outcome.kind == Kind::Merge {
+                    if let Some(rank) = value["queueRank"].as_u64() {
+                        write!(out, "\trank {rank}")?;
+                    }
+                    if value["queueStatus"].is_string() {
+                        write!(out, "\t{}", cell(&value["queueStatus"]))?;
+                    }
+                }
+                writeln!(out)?;
             }
         }
     }

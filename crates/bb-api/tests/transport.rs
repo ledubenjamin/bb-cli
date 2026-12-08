@@ -305,6 +305,57 @@ async fn errors_and_debug_output_redact_credentials() -> Result {
 }
 
 #[tokio::test]
+async fn merge_task_is_origin_bound_and_omits_secrets_from_diagnostics() -> Result {
+    let server = MockServer::start().await;
+    let foreign = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/2.0/repositories/acme/widgets/pullrequests/7/merge"))
+        .respond_with(
+            ResponseTemplate::new(202).insert_header("Location", "/2.0/task?cursor=opaque-cursor"),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/2.0/task"))
+        .and(query_param("cursor", "opaque-cursor"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "task_status":"PENDING","queued_pullrequest":"test-secret"
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let api = client(&server)?;
+    let submission = api
+        .merge_pull_request(&"acme/widgets".parse()?, "7".parse()?, &json!({}))
+        .await?;
+    assert!(!format!("{submission:?}").contains("opaque-cursor"));
+    let bb_api::MergeSubmission::Accepted(Some(task)) = submission else {
+        return Err("expected task".into());
+    };
+    let error = client(&foreign)?
+        .merge_task_status(&task)
+        .await
+        .err()
+        .ok_or("foreign client accepted the task")?;
+    assert!(error.is_invalid_input());
+    assert!(
+        foreign
+            .received_requests()
+            .await
+            .ok_or("missing requests")?
+            .is_empty()
+    );
+    let error = api
+        .merge_task_status(&task)
+        .await
+        .err()
+        .ok_or("malformed task was accepted")?;
+    assert!(!format!("{error} {error:?}").contains("test-secret"));
+    Ok(())
+}
+
+#[tokio::test]
 async fn streams_binary_bytes_without_utf8_conversion() -> Result {
     let server = MockServer::start().await;
     let bytes = vec![0, 255, 3, 254, 10];

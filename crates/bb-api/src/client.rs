@@ -268,16 +268,16 @@ impl Client {
         let response = self
             .raw_bytes(method, path, &[], encode_json(body)?, &[])
             .await?;
-        Ok(serde_json::from_slice(if response.body.is_empty() {
+        self.inner.decode_json(if response.body.is_empty() {
             b"null"
         } else {
             &response.body
-        })?)
+        })
     }
 }
 
 /// Preserve absent bodies versus an explicitly serialized JSON null.
-fn encode_json<B: Serialize>(body: Option<&B>) -> Result<Option<bytes::Bytes>, Error> {
+pub(crate) fn encode_json<B: Serialize>(body: Option<&B>) -> Result<Option<bytes::Bytes>, Error> {
     body.map(|body| {
         serde_json::to_vec(body)
             .map(bytes::Bytes::from)
