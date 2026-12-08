@@ -28,30 +28,12 @@ pub(super) async fn finish(
             MergeSubmission::Accepted(_) if no_wait => {
                 // Acceptance is already known. One PR read can confirm queue
                 // membership without sleeping or waiting for the remote task.
-                let pr = match client.pull_request_snapshot(repo, id).await {
-                    Ok(pr) => Some(pr),
-                    Err(error)
-                        if error.is_transport() || error.status().is_some_and(|s| s >= 400) =>
-                    {
-                        None
-                    }
-                    Err(error) => return Err(error.into()),
-                };
+                let pr = client.pull_request_snapshot(repo, id).await.ok();
                 return output::merge_result(id, pr.as_ref(), None, 0);
             }
             MergeSubmission::Accepted(Some(task)) => poll_task(client, id, task, &mut last).await?,
             MergeSubmission::Accepted(None) => {
-                // A 202 without a task reference can still be observed at the PR.
-                loop {
-                    let pr = client.pull_request_snapshot(repo, id).await?;
-                    let left_queue = last.pr.as_ref().and_then(|last| last.queued) == Some(true)
-                        && pr.queued == Some(false);
-                    if left_queue || !matches!(pr.state, Some(PullRequestState::Open)) {
-                        return verified(id, &pr);
-                    }
-                    last.pr = Some(pr);
-                    tokio::time::sleep(POLL_INTERVAL).await;
-                }
+                return poll_pr(client, repo, id, &mut last.pr).await;
             }
             MergeSubmission::Synchronous => {}
         }
@@ -75,6 +57,29 @@ pub(super) async fn finish(
         exit: 8,
     }
     .into())
+}
+
+async fn poll_pr(
+    client: &Client,
+    repo: &RepoRef,
+    id: PullRequestId,
+    last: &mut Option<PullRequestSnapshot>,
+) -> Result<Outcome> {
+    let mut seen_in_queue = false;
+    loop {
+        let pr = client.pull_request_snapshot(repo, id).await?;
+        let left_queue = seen_in_queue && pr.queued == Some(false);
+        // Queue membership can clear before Bitbucket publishes MERGED. A
+        // reason or a second OPEN, unqueued observation confirms the departure.
+        let confirmed = pr.reason.as_deref().is_some_and(|s| !s.trim().is_empty())
+            || last.as_ref().and_then(|last| last.queued) == Some(false);
+        if !matches!(pr.state, Some(PullRequestState::Open)) || (left_queue && confirmed) {
+            return verified(id, &pr);
+        }
+        seen_in_queue |= pr.queued == Some(true);
+        *last = Some(pr);
+        tokio::time::sleep(POLL_INTERVAL).await;
+    }
 }
 
 async fn poll_task(

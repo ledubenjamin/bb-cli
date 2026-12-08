@@ -210,19 +210,38 @@ async fn merge_no_wait_distinguishes_confirmed_queue_from_acceptance() -> Result
             2
         );
     }
-    let fixture = Fixture::new().await?;
-    submit(&fixture, location()).await;
-    current_pr(&fixture, ResponseTemplate::new(403)).await;
-    assert_eq!(
-        data(
-            &run(
-                &fixture,
-                &["--no-wait", "--json", "number,mergeStatus,isInMergeQueue"]
-            )
-            .await?,
-            0
-        )?,
-        json!({"number":7,"mergeStatus":"accepted","isInMergeQueue":null})
+    let foreign = MockServer::start().await;
+    for unavailable in [
+        ResponseTemplate::new(403),
+        ResponseTemplate::new(200).set_body_string("invalid snapshot"),
+        ResponseTemplate::new(200).set_body_json(json!({"id":8,"state":"MERGED","queued":true})),
+        ResponseTemplate::new(302).insert_header("Location", foreign.uri().as_str()),
+    ] {
+        let fixture = Fixture::new().await?;
+        submit(&fixture, location()).await;
+        current_pr(&fixture, unavailable).await;
+        assert_eq!(
+            data(
+                &run(
+                    &fixture,
+                    &[
+                        "--no-wait",
+                        "--json",
+                        "number,state,mergeStatus,isInMergeQueue"
+                    ]
+                )
+                .await?,
+                0
+            )?,
+            json!({"number":7,"state":null,"mergeStatus":"accepted","isInMergeQueue":null})
+        );
+    }
+    assert!(
+        foreign
+            .received_requests()
+            .await
+            .context("requests missing")?
+            .is_empty()
     );
     Ok(())
 }
@@ -303,12 +322,11 @@ async fn merge_rejects_foreign_or_unversioned_location_and_redirects() -> Result
                 vec!["--no-wait", "--json", "*"]
             };
             let error = failure(&run(&fixture, &options).await?, 1)?;
-            assert!(
-                error["error"]["message"]
-                    .as_str()
-                    .context("message")?
-                    .contains("origin or version")
-            );
+            assert_eq!(error["error"]["code"], "api_error");
+            let message = error["error"]["message"].as_str().context("message")?;
+            for expected in ["accepted", "origin or version", "before retrying"] {
+                assert!(message.contains(expected), "{message}");
+            }
             assert_eq!(
                 fixture
                     .server
@@ -394,6 +412,66 @@ async fn untracked_merge_observes_the_pr_leaving_the_queue() -> Result<()> {
             .context("message")?
             .contains("A newer commit was pushed")
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn accepted_merge_observes_the_pr_when_the_legacy_body_is_unusable() -> Result<()> {
+    for (body, no_wait) in [
+        ("<html>accepted</html>", true),
+        (r#"{"task_id":123}"#, false),
+    ] {
+        let fixture = Fixture::new().await?;
+        submit(&fixture, ResponseTemplate::new(202).set_body_string(body)).await;
+        let state = if no_wait { "OPEN" } else { "MERGED" };
+        current_pr(
+            &fixture,
+            ResponseTemplate::new(200).set_body_json(json!({"id":7,"state":state})),
+        )
+        .await;
+        let mut options = vec!["--json", "number,state,mergeStatus"];
+        if no_wait {
+            options.push("--no-wait");
+        }
+        assert_eq!(
+            data(&run(&fixture, &options).await?, 0)?,
+            json!({
+                "number":7,"state":state,"mergeStatus":if no_wait {"accepted"} else {"merged"}
+            })
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn untracked_merge_confirms_an_open_unqueued_pr_before_reporting_removal() -> Result<()> {
+    for (state, exit) in [("MERGED", 0), ("OPEN", 1)] {
+        let fixture = Fixture::new().await?;
+        submit(&fixture, ResponseTemplate::new(202)).await;
+        for queued in [true, false] {
+            Mock::given(method("GET"))
+                .and(path(PR))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .set_body_json(json!({"id":7,"state":"OPEN","queued":queued})),
+                )
+                .up_to_n_times(1)
+                .expect(1)
+                .mount(&fixture.server)
+                .await;
+        }
+        current_pr(
+            &fixture,
+            ResponseTemplate::new(200).set_body_json(json!({"id":7,"state":state,"queued":false})),
+        )
+        .await;
+        let output = run(&fixture, &["--timeout", "10", "--json", "state"]).await?;
+        if exit == 0 {
+            assert_eq!(data(&output, exit)?, json!({"state":"MERGED"}));
+        } else {
+            failure(&output, exit)?;
+        }
+    }
     Ok(())
 }
 
