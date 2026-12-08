@@ -37,6 +37,12 @@ pub enum MergeTaskStatus {
     Success,
 }
 
+fn task_observation_error(reason: &str) -> Error {
+    Error::api(format!(
+        "merge accepted, but its task could not be read ({reason}). Inspect the PR before retrying"
+    ))
+}
+
 impl Client {
     /// Submits a merge once and resolves a 202 Location relative to the request.
     /// Older responses can identify their task with a JSON `task_id` instead.
@@ -84,37 +90,39 @@ impl Client {
         let mut locations = locations.iter();
         if let Some(location) = locations.next() {
             if locations.next().is_some() {
-                return Err(Error::api("merge accepted with multiple task Locations"));
+                return Err(task_observation_error("multiple Location headers"));
             }
             let location = location
                 .to_str()
                 .ok()
                 .filter(|value| !value.trim().is_empty())
-                .ok_or_else(|| Error::api("merge accepted with an invalid task Location"))?;
+                .ok_or_else(|| task_observation_error("invalid Location header"))?;
             // Join as an HTTP Location first. A leading slash is origin-relative,
             // unlike a caller-supplied API path passed to resolve_url.
-            url = self.resolve_url(url.join(location)?.as_str())?;
+            url = url
+                .join(location)
+                .map_err(Error::from)
+                .and_then(|target| self.resolve_url(target.as_str()))
+                .map_err(|error| task_observation_error(error.message()))?;
         } else {
             #[derive(Deserialize)]
             struct LegacyTask {
-                task_id: Option<String>,
+                task_id: String,
             }
-            let body = Transport::read_body(response, self.inner.max_body).await?;
-            let task = if body.is_empty() {
-                None
-            } else {
-                self.inner
-                    .decode_json::<Option<LegacyTask>>(&body)?
-                    .and_then(|task| task.task_id)
-            };
-            let Some(task) = task else {
+            // The body is an optional, undocumented hint. A 202 without a
+            // usable hint can still be observed by reading the PR itself.
+            let task = Transport::read_body(response, self.inner.max_body)
+                .await
+                .ok()
+                .and_then(|body| serde_json::from_slice::<LegacyTask>(&body).ok());
+            let Some(LegacyTask { task_id: task }) = task else {
                 return Ok(MergeSubmission::Accepted(None));
             };
             if task.is_empty()
                 || matches!(task.as_str(), "." | "..")
                 || task.chars().any(char::is_control)
             {
-                return Err(Error::api("merge accepted with an invalid task ID"));
+                return Err(task_observation_error("invalid task ID"));
             }
             url.path_segments_mut()
                 .map_err(|()| Error::invalid("invalid merge endpoint"))?
@@ -139,7 +147,13 @@ impl Client {
             error: Option<TaskError>,
             message: Option<String>,
         }
-        let reply: Reply = self.get(task.0.as_str()).await?;
+        let reply: Reply = self.get(task.0.as_str()).await.map_err(|error| {
+            if error.is_invalid_input() || matches!(error.status(), Some(300..400)) {
+                task_observation_error(error.message())
+            } else {
+                error
+            }
+        })?;
         if let Some(error) = reply.error {
             return Err(Error::api(self.inner.redact(error.message)));
         }
