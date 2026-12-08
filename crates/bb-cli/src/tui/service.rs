@@ -10,6 +10,7 @@ use std::collections::HashSet;
 use tokio::sync::mpsc;
 
 use super::browse::{FindSource, FindTarget};
+use super::review::{QueueRunId, ResolvedRun, ReviewData, ReviewPage};
 use crate::{
     app::{App, encode},
     discovery::{CatalogItem, CatalogKind, CatalogQuery},
@@ -17,6 +18,8 @@ use crate::{
         BLOCK_SIZE, Cache, CachedPage, EntityKind, LogIdentity, LogMatch, LogQuery, LogWindow, now,
     },
 };
+
+mod reviews;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Resource {
@@ -107,6 +110,15 @@ fn run_path(repository: &str, run: &str) -> String {
 
 #[derive(Debug, Clone)]
 pub enum Request {
+    Review {
+        repository: bb_api::RepoRef,
+        page: ReviewPage,
+    },
+    QueueRun {
+        repository: bb_api::RepoRef,
+        queue: bb_api::merge_queues::MergeQueueId,
+        id: QueueRunId,
+    },
     Find {
         query: CatalogQuery,
         target: FindTarget,
@@ -155,6 +167,12 @@ impl Request {
 
     pub fn key(&self) -> String {
         match self {
+            Self::Review { repository, page } => format!("review:{repository}:{page:?}"),
+            Self::QueueRun {
+                repository,
+                queue,
+                id,
+            } => format!("queue-run:{repository}:{queue}:{id}"),
             Self::Find {
                 query,
                 target,
@@ -194,6 +212,8 @@ pub struct Snapshot<T> {
 
 #[derive(Debug)]
 pub enum Response {
+    Review(ReviewData),
+    QueueRun(Box<ResolvedRun>),
     Workspaces(Snapshot<WorkspaceAccess>),
     Catalog(Snapshot<CatalogItem>),
     FavoritesSaved {
@@ -276,6 +296,12 @@ async fn execute_request(
     progress: &mpsc::Sender<Progress>,
 ) -> Result<Response> {
     match request {
+        Request::Review { repository, page } => {
+            reviews::read(cache, client, repository, *page, epoch, ticket, progress).await
+        }
+        Request::QueueRun { repository, id, .. } => Ok(Response::QueueRun(Box::new(
+            reviews::queue_run(cache, client, repository, *id).await?,
+        ))),
         Request::Find {
             query,
             source,

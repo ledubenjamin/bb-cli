@@ -97,6 +97,10 @@ pub enum EntityKind {
     Steps,
     EarlierSteps,
     Children,
+    MergeQueues,
+    QueueEntries,
+    OpenPullRequests,
+    MergeChecks,
 }
 impl EntityKind {
     fn name(self) -> &'static str {
@@ -108,6 +112,10 @@ impl EntityKind {
             Self::Steps => "steps",
             Self::EarlierSteps => "earlier_steps",
             Self::Children => "children",
+            Self::MergeQueues => "merge_queues",
+            Self::QueueEntries => "queue_entries",
+            Self::OpenPullRequests => "open_pull_requests",
+            Self::MergeChecks => "merge_checks",
         }
     }
 }

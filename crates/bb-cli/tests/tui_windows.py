@@ -117,7 +117,7 @@ def exercise(binary, directory):
         check(kernel.WriteConsoleOutputCharacterW(output_handle, sentinel, len(sentinel),
                                                  Coord(0, info.window.bottom - 1), C.byref(count)))
         for interrupt in (False, True):
-            with subprocess.Popen([binary, "tui", "--offline", "--workspace", "acme"],
+            with subprocess.Popen([binary, "tui", "--offline", "-R", "acme/service"],
                                   stdin=input_file, stdout=output_file, stderr=output_file,
                                   cwd=directory, env=env) as process:
                 try:
@@ -126,6 +126,10 @@ def exercise(binary, directory):
                     key(input_handle, "?", 0xBF)
                     wait_text(process, "Keyboard help")
                     key(input_handle, "\x1b", 0x1B)
+                    key(input_handle, "v", 0x56)
+                    wait_text(process, "No cached data for this view")
+                    key(input_handle, "v", 0x56)
+                    wait_text(process, "Pull requests")
                     if interrupt:
                         key(input_handle, "\x03", 0x43, 0x0008)  # LEFT_CTRL_PRESSED
                     else:

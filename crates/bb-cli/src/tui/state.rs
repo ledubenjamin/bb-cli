@@ -290,6 +290,7 @@ pub struct State {
     pub projects: Panel<ProjectEntry>,
     pub repositories: Panel<Repository>,
     pub runs: Panel<Run>,
+    pub reviews: super::review::Reviews,
     pub runs_loading: bool,
     pub repository: Option<String>,
     pub project: ProjectScope,
@@ -325,6 +326,7 @@ impl State {
             },
             repositories: Panel::default(),
             runs: Panel::default(),
+            reviews: super::review::Reviews::default(),
             runs_loading: false,
             repository: None,
             project: ProjectScope::All,
@@ -380,6 +382,7 @@ impl State {
         };
         self.repositories = Panel::default();
         self.runs = Panel::default();
+        self.reviews = super::review::Reviews::default();
         self.runs_loading = false;
         self.inspector = Inspector::default();
         self.filter = Filter::All;
@@ -393,6 +396,10 @@ impl State {
     }
 
     pub fn inspect(&mut self, run: Run) -> Vec<Request> {
+        self.inspect_run(run, true)
+    }
+
+    fn inspect_run(&mut self, run: Run, refresh_target: bool) -> Vec<Request> {
         let Some(repository) = self.repository.clone() else {
             return Vec::new();
         };
@@ -427,17 +434,21 @@ impl State {
             incremental: true,
             ..Logs::default()
         };
-        vec![
-            Request::page(Resource::Run {
+        let mut requests = Vec::new();
+        if refresh_target || self.inspector.tree.root != self.inspector.inspection_target {
+            requests.push(Request::page(Resource::Run {
                 repository: repository.clone(),
                 uuid: self.inspector.tree.root.clone(),
-            }),
+            }));
+        }
+        requests.extend([
             Request::page(Resource::Steps {
                 repository: repository.clone(),
                 run: self.inspector.tree.root.clone(),
             }),
             Request::page(Resource::Children(repository)),
-        ]
+        ]);
+        requests
     }
 
     pub fn filtered_runs(&self) -> Vec<usize> {
@@ -486,12 +497,22 @@ impl State {
     }
 
     pub fn accept(&mut self, request: &Request, response: Response) -> Vec<Request> {
+        if matches!(request, Request::Review { .. } | Request::QueueRun { .. })
+            && !self.review_is_current(request)
+        {
+            return Vec::new();
+        }
         if !self.accepts_repository(request) {
             return Vec::new();
         }
         let append = matches!(request, Request::Page { next: Some(_), .. });
         let mut requests = Vec::new();
         let warning = match response {
+            Response::Review(data) => {
+                self.reviews.accept(data);
+                None
+            }
+            Response::QueueRun(run) => return self.inspect_queue_run(*run),
             Response::Workspaces(snapshot) => self
                 .workspaces
                 .apply(snapshot, append, |access| &access.workspace.slug),
@@ -579,6 +600,15 @@ impl State {
     /// Ends whatever was waiting for a failed request and reports its error.
     pub fn fail(&mut self, request: &Request, error: &str) {
         match request {
+            Request::Review { .. } | Request::QueueRun { .. }
+                if !self.review_is_current(request) =>
+            {
+                return;
+            }
+            Request::Review { .. } => {
+                self.reviews.error = Some(clean_inline(error));
+                return;
+            }
             Request::SaveFavorite { repository, .. } => {
                 self.browse
                     .pending_favorites
@@ -756,22 +786,13 @@ impl State {
         }
         for run in snapshot.page.values {
             if run.uuid == self.inspector.inspection_target
-                && !self.runs.items.iter().any(|item| item.uuid == run.uuid)
-            {
-                self.runs.items.push(run.clone());
-                self.runs.items.sort_by(|left, right| {
-                    right
-                        .created_on
-                        .cmp(&left.created_on)
-                        .then(right.build_number.cmp(&left.build_number))
-                });
-                if let Some(index) = self
+                && self.include_run(&run)
+                && let Some(index) = self
                     .filtered_runs()
                     .iter()
                     .position(|index| self.runs.items[*index].uuid == run.uuid)
-                {
-                    self.runs.selected = index;
-                }
+            {
+                self.runs.selected = index;
             }
             if run.uuid == self.inspector.tree.root
                 && let Some(parent) = &run.trigger.metadata.pipeline_uuid
@@ -806,6 +827,41 @@ impl State {
         }
         requests.extend(self.update_tree());
         warning
+    }
+
+    fn include_run(&mut self, run: &Run) -> bool {
+        if self.runs.items.iter().any(|item| item.uuid == run.uuid) {
+            return false;
+        }
+        self.runs.items.push(run.clone());
+        self.runs.items.sort_by(|left, right| {
+            right
+                .created_on
+                .cmp(&left.created_on)
+                .then(right.build_number.cmp(&left.build_number))
+        });
+        true
+    }
+
+    fn inspect_queue_run(&mut self, resolved: super::review::ResolvedRun) -> Vec<Request> {
+        let run = resolved.run;
+        self.include_run(&run);
+        let index = self
+            .filtered_runs()
+            .into_iter()
+            .position(|i| self.runs.items[i].uuid == run.uuid);
+        self.runs.selected = index.unwrap_or_else(|| {
+            self.filter = Filter::All;
+            self.runs
+                .items
+                .iter()
+                .position(|item| item.uuid == run.uuid)
+                .unwrap_or(0)
+        });
+        if let Some(warning) = resolved.warning {
+            self.notice = Notice::error(clean_inline(&warning));
+        }
+        self.inspect_run(run, resolved.cached)
     }
 
     pub fn update_tree(&mut self) -> Vec<Request> {

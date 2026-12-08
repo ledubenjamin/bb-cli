@@ -25,6 +25,8 @@ Read only the relevant command schema; the root schema describes every command.
   both the exit code and the returned data. Avoid matching English error text.
 - Use ordinary CLI commands for automation. `bb tui` requires a terminal and
   rejects JSON output. `--jq` runs an embedded JSON filter, not a shell.
+- In `bb tui`, `v` cycles Pipelines, Queues, and Pull requests. Open a PR
+  to read its merge checks. `--offline` shows previously cached data.
 
 ## Credentials
 

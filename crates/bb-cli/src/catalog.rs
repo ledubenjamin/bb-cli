@@ -367,7 +367,7 @@ fn scope_notes(path: &[String]) -> &'static str {
             "Local preferences only: no HTTP or keyring access. Favorites are grouped by API origin and workspace and shared between profiles in the same configuration. Add/remove are idempotent and support --dry-run."
         }
         "tui" => {
-            "Interactive terminal only; JSON, jq, dry-run, verbose, and non-interactive modes are unsupported. --offline reads cached resources without credentials or HTTP. Workspace listing uses /user/workspaces; an exact slug can be entered when listing is unavailable."
+            "Interactive terminal only; JSON, jq, dry-run, verbose, and non-interactive modes are unsupported. --offline reads cached resources without credentials or HTTP. Workspace listing uses /user/workspaces; an exact slug can be entered when listing is unavailable. Queue entries and pull requests additionally use OAuth pullrequest or read:pullrequest:bitbucket. These views report permission errors locally. Merge checks are read when a PR detail is opened or explicitly refreshed."
         }
         "logs search" | "logs clear" => {
             "Local cache only: no HTTP or keyring access. Search covers downloaded portions in the current profile/account or BB_TOKEN fingerprint. JSON fields identify the pipeline and step attempts."

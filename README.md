@@ -72,7 +72,7 @@ The skill teaches command discovery, explicit repository selection, JSON output,
 
 ## Interactive terminal and automation
 
-`bb tui` explores workspaces, projects, repositories, pipeline trees, and cached logs. Press `?` for keyboard help. `bb tui --offline` uses cached data, and `bb logs search` searches downloaded log portions without HTTP requests. See the [terminal guide](docs/terminal.md).
+`bb tui` explores workspaces, projects, repositories, pipeline trees, and cached logs. Press `v` to browse merge queues and open pull requests, or `?` for keyboard help. `bb tui --offline` uses cached data, and `bb logs search` searches downloaded log portions without HTTP requests. See the [terminal guide](docs/terminal.md).
 
 ![Pipeline inspector with nested runs and cached build logs](docs/assets/terminal.png)
 

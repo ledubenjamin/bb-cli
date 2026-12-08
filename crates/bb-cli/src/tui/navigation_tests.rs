@@ -53,6 +53,144 @@ fn screen(terminal: &TestTerminal<TestBackend>) -> String {
 }
 
 #[test]
+fn queue_navigation_rejects_obsolete_or_unusable_pipeline_references() -> Result<()> {
+    use super::review::{Entry, ReviewPage};
+
+    let mut state = browser()?;
+    state.focus = Focus::Runs;
+    key(&mut state, KeyCode::Char('v'));
+    let queue = "11111111-1111-4111-8111-111111111111".parse()?;
+    state
+        .reviews
+        .queues
+        .items
+        .push(bb_api::merge_queues::MergeQueue {
+            uuid: queue,
+            name: "release".into(),
+            state: "ACTIVE".into(),
+        });
+    key(&mut state, KeyCode::Enter);
+    let entry = |pipeline| -> Result<Entry> {
+        Ok(
+            serde_json::from_value::<bb_api::merge_queues::MergeQueueEntry>(
+                serde_json::json!({"pipeline":pipeline}),
+            )?
+            .into(),
+        )
+    };
+    state.reviews.entries.items = vec![
+        entry(serde_json::json!({"uuid":state.runs.items[0].uuid}))?,
+        entry(serde_json::json!({"uuid":"../other"}))?,
+        entry(serde_json::json!({"state":{"name":"PENDING"}}))?,
+        entry(serde_json::Value::Null)?,
+    ];
+    let open = key(&mut state, KeyCode::Enter)
+        .pop()
+        .context("pipeline request")?;
+    assert!(state.review_is_current(&open));
+    for message in [
+        "Invalid queue pipeline UUID",
+        "Pipeline identifier unavailable",
+        "No pipeline assigned",
+    ] {
+        key(&mut state, KeyCode::Down);
+        assert!(key(&mut state, KeyCode::Enter).is_empty());
+        assert!(state.notice.text().contains(message));
+    }
+    assert!(!state.review_is_current(&open));
+    let stale_run = review::ResolvedRun {
+        run: state.runs.items[0].clone(),
+        cached: true,
+        warning: None,
+    };
+    assert!(
+        state
+            .accept(&open, Response::QueueRun(Box::new(stale_run)))
+            .is_empty()
+    );
+    assert_eq!(state.focus, Focus::Runs);
+    key(&mut state, KeyCode::Home);
+    let open = key(&mut state, KeyCode::Enter)
+        .pop()
+        .context("reopen pipeline")?;
+    state.filter = state::Filter::Running;
+    let run = state.runs.items[0].clone();
+    let uuid = run.uuid.clone();
+    let fresh = review::ResolvedRun {
+        run,
+        cached: false,
+        warning: None,
+    };
+    let reads = state.accept(&open, Response::QueueRun(Box::new(fresh)));
+    assert_eq!(state.inspector.inspection_target, uuid);
+    assert_eq!(state.focus, Focus::Tree);
+    assert!(!reads.iter().any(|read| matches!(read, Request::Page {resource: service::Resource::Run { uuid: target, .. }, ..} if target == &uuid)));
+    key(&mut state, KeyCode::Esc);
+    assert_eq!(state.reviews.page, Some(ReviewPage::Entries(queue)));
+    key(&mut state, KeyCode::Esc);
+    assert_eq!(state.reviews.page, Some(ReviewPage::Queues));
+    state.choose_workspace("elsewhere".into(), false);
+    assert!(!state.review_is_current(&open));
+    Ok(())
+}
+
+#[test]
+fn pr_checks_need_an_explicit_open_and_ignore_late_results() -> Result<()> {
+    use super::review::{PrSummary, ReviewData};
+    use super::service::Snapshot;
+    use crate::log_cache::CachedPage;
+
+    let mut state = browser()?;
+    state.focus = Focus::Runs;
+    key(&mut state, KeyCode::Char('v'));
+    key(&mut state, KeyCode::Char('v'));
+    state.reviews.prs.items = [7, 8]
+        .map(|number| PrSummary {
+            number,
+            title: format!("APP-{number}"),
+            source: format!("feature/DEV-{number}"),
+        })
+        .to_vec();
+    assert!(key(&mut state, KeyCode::Down).is_empty());
+    assert!(
+        state
+            .preview_due(std::time::Instant::now() + std::time::Duration::from_secs(1))
+            .is_empty()
+    );
+    assert!(state.poll_status().is_empty());
+    let checks = key(&mut state, KeyCode::Right)
+        .pop()
+        .context("explicit PR open")?;
+    assert!(state.review_is_current(&checks));
+    key(&mut state, KeyCode::Esc);
+    assert_eq!(state.reviews.prs.selected, 1);
+    key(&mut state, KeyCode::Up);
+    key(&mut state, KeyCode::Enter);
+    assert!(!state.review_is_current(&checks));
+    state.fail(&checks, "obsolete rate limit");
+    assert!(state.reviews.error.is_none());
+    state.accept(
+        &checks,
+        Response::Review(ReviewData::Checks(Snapshot {
+            page: CachedPage {
+                values: vec![],
+                next: None,
+                updated_at: 77,
+            },
+            cached: true,
+            warning: None,
+        })),
+    );
+    assert_eq!(state.reviews.checks.updated, 0);
+    // Selecting another repository discards the previous list and detail.
+    state.open_repository("acme/other".into());
+    assert!(state.reviews.prs.items.is_empty());
+    assert!(state.reviews.page.is_none());
+    assert!(!state.review_is_current(&checks));
+    Ok(())
+}
+
+#[test]
 fn failed_filter_includes_timeouts_but_not_cancellations_or_unknown_results() -> Result<()> {
     let mut state = browser()?;
     state.runs.items = [

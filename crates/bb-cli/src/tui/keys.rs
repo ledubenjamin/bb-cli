@@ -3,6 +3,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use super::{
     browse::{FindTarget, ProjectScope},
+    review::ReviewPage,
     service::{Request, Resource},
     state::{Focus, Modal, Notice, Screen, SearchScope, State, TreeSelection},
     tree::{Node, Tree},
@@ -70,7 +71,8 @@ impl State {
             KeyCode::Char('3') => self.focus_number(2),
             KeyCode::Esc => self.escape(key),
             KeyCode::Char('*') => self.toggle_favorite(None),
-            KeyCode::Char('F') => {
+            KeyCode::Char('v') if self.screen() == Screen::Explore => self.cycle_review(),
+            KeyCode::Char('F') if self.focus != Focus::Runs || self.reviews.page.is_none() => {
                 self.filter = self.filter.next();
                 self.runs.selected = 0;
                 self.schedule_preview();
@@ -182,6 +184,16 @@ impl State {
             self.remember_log();
             self.epoch += 1;
             self.focus = Focus::Runs;
+        } else if self.focus == Focus::Runs
+            && let Some(page) = self.reviews.page
+        {
+            self.reviews.page = match page {
+                ReviewPage::Entries(_) => Some(ReviewPage::Queues),
+                ReviewPage::Checks(_) => Some(ReviewPage::PullRequests),
+                _ => return self.focus_pane(true, false),
+            };
+            self.reviews.error = None;
+            self.notice = Notice::None;
         } else {
             return self.focus_pane(true, false);
         }
@@ -189,6 +201,13 @@ impl State {
     }
 
     fn move_selection(&mut self, up: bool, amount: usize, page_size: usize) -> Vec<Request> {
+        if self.focus == Focus::Runs
+            && let Some(page) = self.reviews.page
+        {
+            self.reviews.move_selection(page, up, amount);
+            self.notice = Notice::None;
+            return Vec::new();
+        }
         if self.focus == Focus::Logs && self.inspector.logs.follow {
             self.inspector.logs.scroll = self
                 .inspector
@@ -260,6 +279,7 @@ impl State {
                 };
                 self.open_repository(repository.full_name.clone())
             }
+            Focus::Runs if let Some(page) = self.reviews.page => self.open_review(page),
             Focus::Runs => {
                 let Some(run) = self
                     .filtered_runs()
@@ -294,6 +314,9 @@ impl State {
     }
 
     fn more(&mut self) -> Vec<Request> {
+        if self.focus == Focus::Runs && self.reviews.page.is_some() {
+            return Vec::new();
+        }
         if self.focus == Focus::Projects {
             return self.more_find(FindTarget::Projects);
         }
@@ -327,6 +350,7 @@ impl State {
             return match self.focus {
                 Focus::Projects => self.reload_find(FindTarget::Projects),
                 Focus::Repositories => self.reload_find(FindTarget::Repositories),
+                Focus::Runs if let Some(page) = self.reviews.page => self.load_review(page),
                 _ => self
                     .repository
                     .as_ref()
@@ -669,6 +693,9 @@ impl State {
         }
         self.epoch += 1;
         let changed_repository = self.repository.as_deref() != Some(&identity.repository);
+        if changed_repository || !matches!(self.reviews.page, Some(ReviewPage::Entries(_))) {
+            self.reviews = super::review::Reviews::default();
+        }
         if changed_repository {
             self.runs = super::state::Panel::default();
             self.repositories = super::state::Panel::default();
