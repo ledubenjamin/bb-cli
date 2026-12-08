@@ -394,7 +394,7 @@ async fn merge_task_is_origin_bound_and_omits_secrets_from_diagnostics() -> Resu
         .await
         .err()
         .ok_or("foreign client accepted the task")?;
-    assert!(error.is_invalid_input());
+    assert!(error.message().contains("origin or version"));
     assert!(
         foreign
             .received_requests()
