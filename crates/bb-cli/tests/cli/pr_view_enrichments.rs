@@ -418,3 +418,34 @@ async fn named_remote_failures_keep_the_json_error_and_exit_code() -> Result<()>
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn queue_enrichment_cannot_be_attached_to_a_different_pr() -> Result<()> {
+    let fixture = Fixture::new().await?;
+    let mut other = pull_request("OPEN");
+    other["id"] = json!(8);
+    other["queued"] = json!(true);
+    mount_get(
+        &fixture,
+        PR,
+        ResponseTemplate::new(200).set_body_json(other),
+    )
+    .await;
+    failure(&view(&fixture, "mergeQueueEntry").await?, 1, "error")?;
+    assert_eq!(request_count(&fixture).await?, 1);
+
+    let fixture = Fixture::new().await?;
+    mount_pr(&fixture, true).await;
+    mount_queue_page(&fixture, json!({"values":[queue()]})).await;
+    let mut other = entry();
+    other["pullrequest"]["id"] = json!(8);
+    mount_get(
+        &fixture,
+        &entry_path(),
+        ResponseTemplate::new(200).set_body_json(other),
+    )
+    .await;
+    failure(&view(&fixture, "mergeQueueEntry").await?, 1, "error")?;
+    assert_eq!(request_count(&fixture).await?, 3);
+    Ok(())
+}

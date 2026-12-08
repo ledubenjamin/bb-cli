@@ -198,7 +198,14 @@ pub(crate) async fn pull_request_entry(
         return Ok(None);
     };
     match client.merge_queue_entry(repo, queue.uuid, id).await {
-        Ok(entry) => Ok(Some(entry.into())),
+        Ok(entry) => {
+            let entry_pr = entry.pullrequest.as_ref().and_then(|pr| pr.id);
+            ensure!(
+                entry_pr.is_none_or(|number| number == id.get()),
+                "Bitbucket returned an entry for a different pull request"
+            );
+            Ok(Some(entry.into()))
+        }
         Err(error) if error.is_not_found() => Ok(None),
         Err(error) => Err(error.into()),
     }

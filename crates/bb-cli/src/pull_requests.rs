@@ -195,6 +195,10 @@ async fn view(app: &App<'_>, args: &PrViewArgs) -> Result<Outcome> {
     let (repo, id) = target(app, pr).await?;
     let client = app.client().await?;
     let pr = client.pull_request(&repo, id).await?;
+    anyhow::ensure!(
+        pr.id == id.get(),
+        "Bitbucket returned a different pull request"
+    );
     if *web && !app.cli.dry_run {
         app::open_browser(&format!("{}/pull-requests/{id}", repo.web_url())).await?;
     }
