@@ -105,6 +105,7 @@ bb pr comment 42 -R acme/widgets --body-file review.md --path src/lib.rs --line 
 bb pr comments resolve 42 19 -R acme/widgets
 bb pr task create 42 -R acme/widgets --body "Cover the timeout path"
 bb pr checks 42 -R acme/widgets --watch --timeout 300 --json key,state
+bb pr merge 42 -R acme/widgets --strategy rebase_merge --dry-run --json '*'
 bb pr merge 42 -R acme/widgets --squash --delete-branch --yes --json number,state
 bb pr merge 42 -R acme/widgets --no-wait --json number,state,isInMergeQueue,mergeStatus
 
@@ -120,6 +121,17 @@ bb variable set API_SECRET -R acme/widgets --secured --body-file /secure/api-sec
 bb variable set --scope workspace --workspace acme --env-file settings.env
 bb variable list -R acme/widgets --deployment production --json key,secured
 ```
+
+`bb pr merge` accepts one strategy option per merge. Use `--strategy NAME` or the corresponding shorthand. Omit all strategy options to let Bitbucket or the merge queue apply its default.
+
+| `--strategy` value | Shorthand | Effect on the destination branch |
+| --- | --- | --- |
+| `merge_commit` | `--merge` | Create a merge commit. |
+| `squash` | `--squash` | Combine the source commits into one new commit. |
+| `fast_forward` | `--ff-only` | Advance to the source tip if a fast-forward is possible. |
+| `squash_fast_forward` | — | Squash into one commit if the source is up to date with the destination. |
+| `rebase_fast_forward` | — | Rebase the source commits and fast-forward to the new tip. |
+| `rebase_merge` | — | Rebase the source commits and create a merge commit. |
 
 `run watch` always waits; `workflow run --watch` and checks' `--watch` opt into waiting. A timeout returns the latest available state with exit code 8. `--fail-fast` stops waiting after a failed check or pipeline step.
 
