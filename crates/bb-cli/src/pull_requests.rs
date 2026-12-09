@@ -1,6 +1,6 @@
 use crate::args::{
-    PrCheckoutArgs, PrCloseArgs, PrCommentArgs, PrCreateArgs, PrDiffArgs, PrEditArgs, PrListArgs,
-    PrMergeArgs, PrReviewArgs, PrViewArgs,
+    MergeOptions, PrCheckoutArgs, PrCloseArgs, PrCommentArgs, PrCreateArgs, PrDiffArgs, PrEditArgs,
+    PrListArgs, PrMergeArgs, PrReviewArgs, PrViewArgs,
 };
 use crate::{
     app::{self, App, encode, quoted},
@@ -19,7 +19,14 @@ use std::time::Duration;
 mod merge;
 
 async fn target(app: &App<'_>, pr: &PrTarget) -> Result<(RepoRef, PullRequestId)> {
-    if let Some(value) = &pr.target {
+    resolve_target(app, pr.target.as_deref()).await
+}
+
+pub(crate) async fn resolve_target(
+    app: &App<'_>,
+    target: Option<&str>,
+) -> Result<(RepoRef, PullRequestId)> {
+    if let Some(value) = target {
         if value.starts_with("https://") {
             let url = url::Url::parse(value)?;
             if url.host_str() != Some("bitbucket.org")
@@ -48,7 +55,7 @@ async fn target(app: &App<'_>, pr: &PrTarget) -> Result<(RepoRef, PullRequestId)
         }
     }
     let repo = app.repo().await?.clone();
-    let branch = match &pr.target {
+    let branch = match target {
         Some(branch) => branch.parse::<bb_api::BranchName>()?,
         None => git::current_branch().await?,
     };
@@ -492,38 +499,60 @@ async fn close(app: &App<'_>, args: &PrCloseArgs) -> Result<Outcome> {
 }
 
 async fn merge(app: &App<'_>, args: &PrMergeArgs) -> Result<Outcome> {
-    let PrMergeArgs {
-        pr,
-        delete_branch,
-        message,
-        no_wait,
-        timeout,
-        ..
-    } = args;
-    let (repo, id) = target(app, pr).await?;
+    let (repo, id) = target(app, &args.pr).await?;
+    submit_merge(app, &repo, id, MergeAction::PullRequest(args)).await
+}
+
+pub(crate) enum MergeAction<'a> {
+    PullRequest(&'a PrMergeArgs),
+    Enqueue(&'a MergeOptions),
+}
+
+pub(crate) async fn submit_merge(
+    app: &App<'_>,
+    repo: &RepoRef,
+    id: PullRequestId,
+    action: MergeAction<'_>,
+) -> Result<Outcome> {
+    let (operation, options, delete_branch, no_wait, timeout) = match action {
+        MergeAction::PullRequest(args) => (
+            "pr merge",
+            &args.options,
+            args.delete_branch,
+            args.no_wait,
+            args.timeout,
+        ),
+        MergeAction::Enqueue(options) => (
+            "queue add",
+            options,
+            false,
+            true,
+            crate::args::DEFAULT_MERGE_TIMEOUT,
+        ),
+    };
     let mut payload = json!({"close_source_branch":delete_branch});
-    if let Some(strategy) = args.selected_strategy() {
+    if let Some(strategy) = options.selected_strategy() {
         payload["merge_strategy"] = json!(strategy);
     }
-    if let Some(message) = message {
+    if let Some(message) = &options.message {
         payload["message"] = json!(message);
     }
-    let path = path(&repo, id);
+    let path = path(repo, id);
     if app.cli.dry_run {
         return App::plan(
-            "pr merge",
+            operation,
             Method::Post,
             &format!("{path}/merge"),
             Some(&payload),
         );
     }
-    if *delete_branch {
+    if delete_branch {
         app.confirm("Merge the PR and delete its source branch?")
             .await?;
     }
     let client = app.client().await?;
-    let submission = client.merge_pull_request(&repo, id, &payload).await?;
-    merge::finish(client, &repo, id, submission, *no_wait, *timeout).await
+    let submission = client.merge_pull_request(repo, id, &payload).await?;
+    merge::finish(client, repo, id, submission, no_wait, timeout).await
 }
 
 async fn review(app: &App<'_>, args: &PrReviewArgs) -> Result<Outcome> {

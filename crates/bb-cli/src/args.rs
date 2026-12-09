@@ -82,6 +82,11 @@ pub enum Command {
         #[command(subcommand)]
         command: PrCommand,
     },
+    /// Inspect repository merge queues and manage their pull requests.
+    Queue {
+        #[command(subcommand)]
+        command: QueueCommand,
+    },
     /// Work with branches and restrictions.
     Branch {
         #[command(subcommand)]
@@ -413,6 +418,46 @@ pub enum PrState {
 }
 
 #[derive(Debug, Subcommand)]
+pub enum QueueCommand {
+    /// List the repository's merge queues.
+    List {
+        /// Show queues configured for this destination branch.
+        #[arg(long)]
+        branch: Option<bb_api::BranchName>,
+        #[command(flatten)]
+        list: ListArgs,
+    },
+    /// List pull requests currently in a merge queue.
+    View {
+        /// Queue UUID or exact name. May be omitted if only one queue matches.
+        queue: Option<String>,
+        /// Restrict selection to queues for this destination branch.
+        #[arg(long)]
+        branch: Option<bb_api::BranchName>,
+        #[command(flatten)]
+        list: ListArgs,
+    },
+    /// Submit a pull request to the active queue on its destination branch.
+    ///
+    /// Bitbucket uses the merge endpoint. If the destination or queue changes
+    /// between the check and the request, Bitbucket can merge the PR directly.
+    Add {
+        /// Pull request number, branch, or Bitbucket URL.
+        pr: String,
+        #[command(flatten)]
+        options: MergeOptions,
+    },
+    /// Request removal of a pull request from its merge queue.
+    Remove {
+        /// Pull request number, branch, or Bitbucket URL.
+        pr: String,
+        /// Queue UUID. Otherwise resolve from the pull request's destination.
+        #[arg(long)]
+        queue: Option<bb_api::merge_queues::MergeQueueId>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
 pub enum PrCommand {
     /// List pull requests in a repository.
     List(PrListArgs),
@@ -567,14 +612,26 @@ pub enum MergeStrategy {
     RebaseMerge,
 }
 
+pub const DEFAULT_MERGE_TIMEOUT: u64 = 300;
+
 #[derive(Debug, Args)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "Clap mirrors mutually exclusive strategy switches and a separate deletion flag"
-)]
 pub struct PrMergeArgs {
     #[command(flatten)]
     pub pr: PrTarget,
+    #[command(flatten)]
+    pub options: MergeOptions,
+    #[arg(long)]
+    pub delete_branch: bool,
+    /// Return on acceptance, reading the PR once for its current queue membership.
+    #[arg(long)]
+    pub no_wait: bool,
+    /// Maximum merge wait in seconds (0 waits indefinitely).
+    #[arg(long, default_value_t = DEFAULT_MERGE_TIMEOUT, value_parser = clap::value_parser!(u64).range(..=31_536_000))]
+    pub timeout: u64,
+}
+
+#[derive(Debug, Args)]
+pub struct MergeOptions {
     // The command schema reports the conflicts declared on each individual flag.
     /// Select a Bitbucket merge strategy. Omit all strategy options to use the server default.
     #[arg(long, value_enum, value_name = "NAME", conflicts_with_all = ["merge", "squash", "ff_only"])]
@@ -588,19 +645,12 @@ pub struct PrMergeArgs {
     /// Require a fast-forward to the source tip.
     #[arg(long, conflicts_with_all = ["strategy", "merge", "squash"])]
     ff_only: bool,
-    #[arg(long)]
-    pub delete_branch: bool,
+    /// Use this merge commit message.
     #[arg(long)]
     pub message: Option<String>,
-    /// Return on acceptance, reading the PR once for its current queue membership.
-    #[arg(long)]
-    pub no_wait: bool,
-    /// Maximum merge wait in seconds (0 waits indefinitely).
-    #[arg(long, default_value_t = 300, value_parser = clap::value_parser!(u64).range(..=31_536_000))]
-    pub timeout: u64,
 }
 
-impl PrMergeArgs {
+impl MergeOptions {
     pub fn selected_strategy(&self) -> Option<MergeStrategy> {
         if self.merge {
             Some(MergeStrategy::MergeCommit)

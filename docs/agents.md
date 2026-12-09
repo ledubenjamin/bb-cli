@@ -38,7 +38,18 @@ Unselected enrichments are `null`; selected empty enrichments are `[]`. Full enr
 {"operation":"pr create","status":"planned","dryRun":true,"actions":[{"method":"POST","path":"repositories/acme/widgets/pullrequests","body":{"title":"Fix","source":{"branch":{"name":"feature"}},"destination":{"branch":{"name":"main"}},"draft":false,"close_source_branch":false}}]}
 ```
 
-Action bodies retain REST names. Credentials and secured variable values are redacted. An action result with `dryRun:false` confirms that its request completed; no fabricated deleted resource is returned for HTTP 204.
+Action bodies retain REST names. Credentials and secured variable values are redacted. Action status is `planned` for a dry run, `success` for a completed request, or `requested` when Bitbucket acknowledges an asynchronous removal.
+
+`queue list` returns queue UUIDs, names and native states. `queue view` returns
+an array of entries with a one-based `rank`, native `status`, `queuedAt`,
+`lastActivityAt`, `pullRequest` and `run`. Embedded PRs and pipelines can be
+partial. A `null` run means Bitbucket supplied no validation pipeline.
+Runs expose `uuid`, `number`, normalized `status` and `conclusion`, and
+the available `nativeState`. Missing pipeline fields are `null`.
+`queue add` returns the same merge result as `pr merge --no-wait`. An accepted
+request can have `mergeStatus` of `accepted`, `queued`, or `merged`.
+`queue remove` returns action status `planned` in a dry run and `requested`
+after Bitbucket acknowledges the asynchronous removal.
 
 ## Error handling
 

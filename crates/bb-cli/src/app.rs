@@ -178,6 +178,7 @@ impl<'a> App<'a> {
             Command::Config { command } => self.preferences(command).await,
             Command::Repo { command } => crate::repos::repository(self, command).await,
             Command::Pr { command } => crate::pull_requests::execute(self, command).await,
+            Command::Queue { command } => crate::merge_queues::execute(self, command).await,
             Command::Branch { command } => crate::repos::branch(self, command).await,
             Command::Commit { command } => crate::pull_requests::commit(self, command).await,
             Command::Project { command } => crate::admin::project(self, command).await,

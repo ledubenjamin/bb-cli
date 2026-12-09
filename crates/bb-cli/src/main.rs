@@ -14,6 +14,7 @@ mod input;
 mod jq;
 mod log_cache;
 mod logs;
+mod merge_queues;
 mod output;
 mod pipeline_status;
 mod pipelines;

@@ -65,6 +65,7 @@ pub fn spec(path: &[String]) -> Spec {
         kind,
         list: verb == "list"
             || matches!(verb, "checks")
+            || path == "queue view"
             || path == "commit status"
             || path == "logs search",
         effect: if group == "tui" || path == "logs clear" || local && local_write {
@@ -105,6 +106,9 @@ fn output_kind(path: &str, group: &str, verb: &str) -> Kind {
         "pr" if verb == "checkout" => Kind::Action,
         "pr" if verb == "diff" => Kind::Text,
         "pr" => Kind::PullRequest,
+        "queue" if verb == "list" => Kind::MergeQueue,
+        "queue" if verb == "view" => Kind::QueueEntry,
+        "queue" if verb == "add" => Kind::Merge,
         "branch" if matches!(verb, "delete" | "rebase" | "remove") => Kind::Action,
         "branch" if path.contains("protect") => Kind::Restriction,
         "branch" if verb == "set-default" => Kind::Repository,
@@ -120,7 +124,7 @@ fn output_kind(path: &str, group: &str, verb: &str) -> Kind {
         "webhook" => Kind::Webhook,
         "status" if verb == "rate-limit" => Kind::RateLimit,
         "status" => Kind::Status,
-        "skills" | "auth" | "context" | "browse" | "logs" => Kind::Action,
+        "skills" | "auth" | "context" | "browse" | "logs" | "queue" => Kind::Action,
         _ => Kind::Raw,
     }
 }
@@ -150,11 +154,30 @@ fn permission_scopes(project: bool, verb: &str) -> (Scopes, Scopes) {
     }
 }
 
+fn queue_scopes(verb: &str) -> (Scopes, Scopes) {
+    match verb {
+        "add" | "remove" => (
+            &["repository", "pullrequest:write"],
+            &[
+                "read:repository:bitbucket",
+                "read:pullrequest:bitbucket",
+                "write:pullrequest:bitbucket",
+            ],
+        ),
+        "view" => (
+            &["repository", "pullrequest"],
+            &["read:repository:bitbucket", "read:pullrequest:bitbucket"],
+        ),
+        _ => (&["repository"], &["read:repository:bitbucket"]),
+    }
+}
+
 fn required_scopes(path: &str, group: &str, verb: &str, write: bool) -> (Scopes, Scopes) {
     if path.starts_with("repo favorite ") {
         return (&[], &[]);
     }
     match group {
+        "queue" => queue_scopes(verb),
         "tui" => (
             &["account", "project", "repository", "pipeline"],
             &[
@@ -355,6 +378,15 @@ fn scope_notes(path: &[String]) -> &'static str {
             "Fork PRs require repository access on their source repository. Checkout additionally requires Git read access."
         }
         "pr list" => "--mine additionally requires account / read:user:bitbucket.",
+        "queue view" => {
+            "An explicit queue UUID without a branch filter only needs pull request read access. Name and branch resolution also read repository queues."
+        }
+        "queue add" => {
+            "Reads the PR and checks its destination for a single active merge queue before submitting the merge."
+        }
+        "queue remove" => {
+            "With an explicit queue UUID and a PR number, only pull request write access is needed. Detecting the queue reads the PR and the repository's queue configuration."
+        }
         "pr close" => {
             "--delete-branch additionally requires repository:write and read/write:repository:bitbucket on the source repository."
         }

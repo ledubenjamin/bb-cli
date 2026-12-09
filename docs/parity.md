@@ -21,6 +21,7 @@ Reference: `https://github.com/avivsinai/bitbucket-cli`, MIT, Aviv Sinai. The ne
 | PR merge | `pr merge` | All six native strategies via `--strategy`, optional branch close, verified completion, queue rank/status at timeout, `--no-wait` for acceptance |
 | PR/commit checks | `pr checks`, `commit status` | Watch, fail-fast, distinct pending/failure exit codes |
 | Personal PR dashboard | `pr status`, `status` | Created-by-me and review-requested PRs in the repository |
+| Merge queues | `queue list`, `view`, `add`, `remove` | Destination-branch selection, ranked entries and asynchronous removal |
 | Branch list and local rebase | `branch list`, `rebase` | Fetch then rebase; no automatic push |
 | Branch create/delete/default | `branch create`, `delete`, `set-default` | Native Cloud endpoints, default branch protection |
 | Branch restrictions | `branch protect` | Native kinds, patterns, thresholds, exceptions |

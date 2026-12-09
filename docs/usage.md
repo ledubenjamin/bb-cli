@@ -82,6 +82,7 @@ See the [terminal guide](terminal.md) for navigation, account isolation, offline
 | `pr` | list, view, create, edit, checkout, diff, close, reopen, ready, merge, review, comment, status, checks |
 | `pr comments` | list, delete, resolve, reopen |
 | `pr task` | list, create, complete, reopen |
+| `queue` | list, view, add, remove |
 | `branch` | list, create, delete, set-default, rebase |
 | `branch protect` | list, view, add, edit, remove |
 | `commit` | diff, status |
@@ -142,6 +143,31 @@ bb variable list -R acme/widgets --deployment production --json key,secured
 Git checkout/rebase require a clean working tree and a matching Bitbucket remote. Checkout fetches forks without embedding tokens in URLs, creates `pr/NUMBER` by default, and refuses to overwrite an existing branch. Rebase leaves conflicts for `git rebase --continue` / `--abort` and never pushes. The CLI never force-pushes.
 
 Variable updates preserve an existing variable's secured flag unless `--secured=true|false` is explicit. Publishing a previously secured value requires confirmation. Secured values are redacted from structured output and dry-run plans. Env files support literal `KEY=VALUE`, optional `export`, single/double quotes, and comments; no shell interpolation, escape evaluation, or multiline values. Duplicate keys fail before writes. Batch updates are sequential; errors report how many writes completed, with no automatic rollback or retry.
+
+## Merge queues
+
+```sh
+bb queue list -R acme/widgets --branch main
+bb queue view -R acme/widgets --branch main --json rank,status,pullRequest,run
+bb queue add 42 -R acme/widgets --squash --dry-run --json '*'
+bb queue remove 42 -R acme/widgets --dry-run --json '*'
+```
+
+`queue view` accepts a queue UUID or an exact name. With no selector it requires
+a single matching queue. Use `--branch` to narrow the selection, or pass the UUID
+from `queue list`. Both list commands support `--limit` across pages.
+
+`queue add` checks for an active queue on the PR's destination branch before
+submitting the merge. The branch determines the queue. Bitbucket exposes the
+same operation for queueing and merging. If the PR is retargeted or the queue is
+disabled between the check and submission, Bitbucket can merge the PR directly.
+Select `--json number,mergeStatus,isInMergeQueue` to see the observed outcome.
+If Bitbucket already reports the PR as merged, `bb` also writes a warning to stderr.
+
+`queue remove` detects the queue from the PR's destination unless given
+`--queue UUID`. Confirm the removal with `--yes` in scripts. A successful
+response acknowledges the removal request. Refresh `queue view` to see when
+the entry leaves the queue.
 
 ## JSON and automation
 
