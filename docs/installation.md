@@ -3,8 +3,6 @@
 
 Download a ready-to-run binary from the [latest release](https://github.com/ledubenjamin/bb-cli/releases/latest). **Rust is not required.** Install Git for clone, checkout, rebase, and remote detection. The release matrix covers Linux x86_64/ARM64 and Windows x86_64. Ubuntu 24.04 and 26.04 are tested explicitly. macOS has no prebuilt release; build from source and validate it in your environment.
 
-Version 0.1.3 includes Windows binaries and the bundled `bb skills` commands.
-
 ## Linux x86_64 and ARM64
 
 The installer detects x86_64 or ARM64, verifies the archive's SHA-256 checksum, and installs `bb` into `~/.local/bin` without `sudo`:
@@ -41,7 +39,7 @@ Check your installed version with `bb --version` and compare it with the [latest
 To install a particular version, use its installer and pass its tag:
 
 ```sh
-curl -fsSL https://github.com/ledubenjamin/bb-cli/releases/download/v0.1.3/install.sh | BB_VERSION=v0.1.3 sh
+curl -fsSL https://github.com/ledubenjamin/bb-cli/releases/download/v0.2.0/install.sh | BB_VERSION=v0.2.0 sh
 ```
 
 Previews such as `v0.2.0-rc.1` require an explicit version; the default installer follows stable releases.

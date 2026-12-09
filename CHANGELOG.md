@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-09
+
 ### Added
 
 - In `bb tui`, press `v` to browse merge queues and open pull requests. Open a
@@ -16,6 +18,8 @@
 - List merge queues and their members with `bb queue list` and `bb queue view`.
   Add a pull request to its destination queue or request its removal with
   `bb queue add` and `bb queue remove`.
+  Bitbucket can merge the PR directly if its destination or queue changes
+  between the check and the merge request.
 - Add `bb pr mergeable` to report merge blockers, advisory checks, and queue
   state, with JSON output, watching, and optional expensive-check exclusions.
 - Include available blockers when Bitbucket refuses a pull request merge.
@@ -24,6 +28,11 @@
 - Add `mergeability` and `mergeQueueEntry` to `bb pr view --json`. Name either
   field to fetch it. A literal `--json '*'` returns both as `null` and keeps its
   existing requests.
+
+### Security
+
+- Raise the minimum versions of `serde_json` to 1.0.157 and `url` to 2.5.9
+  in the workspace and in `bb-api` to address four RustSec advisories.
 
 ## [0.1.3] - 2026-11-10
 
