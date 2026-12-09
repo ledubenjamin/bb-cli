@@ -22,7 +22,9 @@ Bare `--json` is field discovery, **including on mutation commands**; it does no
 
 `bb skills show`, `install --agent codex|claude`, `status`, and `remove` manage only the official instructions bundled in the executable. They run without loading Bitbucket configuration or credentials. Installation and removal are idempotent local writes, support dry runs and JSON discovery, and refuse to overwrite local edits. Status returns the destination, versions, and installation state. See [agent skills](skills.md) for scope selection and the conflict behavior.
 
-PRs expose `number`, `title`, `body`, `state`, `nativeState`, `isDraft`, `headRefName`, `baseRefName`, `headRefOid`, `headRepository`, `baseRepository`, `author`, `reviewers`, `participants`, `url`, `createdAt`, `updatedAt`, and optional `comments`, `files`, `tasks`, `checks`.
+PRs expose `number`, `title`, `body`, `state`, `nativeState`, `isDraft`, `isInMergeQueue`, `headRefName`, `baseRefName`, `headRefOid`, `headRepository`, `baseRepository`, `author`, `reviewers`, `participants`, `url`, `createdAt`, `updatedAt`, and optional `comments`, `files`, `tasks`, `checks`. `isInMergeQueue` reads Bitbucket's native `queued` flag.
+
+`pr merge` also exposes `mergeStatus` (`accepted`, `queued`, or `merged`), `queueRank`, and `queueStatus`. Rank and status are nullable. A queued timeout returns the PR fields available in the last observation. When `--no-wait` receives a 202 and the follow-up PR read is unavailable, the result contains the PR number and `mergeStatus: accepted`. Selecting an unavailable field returns `null`.
 
 `OPEN` and `MERGED` match their native state. Native `DECLINED` and `SUPERSEDED` become `CLOSED`; `nativeState` preserves their distinction. A future unrecognized state becomes `UNKNOWN`, never a successful merge.
 
@@ -48,7 +50,7 @@ Common error codes: `invalid_arguments`, `authentication_required`, `permission_
 
 A failed or timed-out write can already have changed the server. Inspect remote state before retrying. `bb` does not automatically repeat POST/PUT/PATCH/DELETE, including pipeline triggers and merges. Cancellation does not roll back completed batch operations or cancel an accepted remote merge/pipeline. Ctrl+C also interrupts startup, stdin reads, lock contention, terminal prompts, and output filtering. It returns exit 2, with a JSON error on stderr when requested. Local cleanup has a one-second budget; stdout may be incomplete if interruption occurs during rendering.
 
-`checks` can return populated JSON with exit 1 or 8. A pipeline watcher similarly returns its last known run. Empty/unknown checks are pending, not successful. `--fail-fast` can return failure while other checks/steps continue. The merge command's timeout reports a pending error; its server task may still finish later.
+`checks` can return populated JSON with exit 1 or 8. A pipeline watcher similarly returns its last known run. Empty/unknown checks are pending, not successful. `--fail-fast` can return failure while other checks/steps continue. By default, `pr merge` exits 0 after verifying the requested PR is `MERGED`. On timeout, exit 8 carries a PR on stdout when queue membership was observed, or a `pending` error on stderr otherwise. `--no-wait` also exits 0 for an accepted asynchronous request.
 
 Use `BB_TOKEN` in CI. Git and mutation confirmations never prompt when stdin is not a terminal. HTTPS Git credentials are supplied through a host-scoped helper, not remote URLs or process arguments. SSH uses the user's keys and agent in batch mode; explicitly configured SSH commands remain under the user's control.
 

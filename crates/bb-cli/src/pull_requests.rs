@@ -3,7 +3,7 @@ use crate::args::{
     PrMergeArgs, PrReviewArgs, PrViewArgs,
 };
 use crate::{
-    app::{self, App, Failure, encode, quoted},
+    app::{self, App, encode, quoted},
     args::{
         CommentState, CommentsCommand, CommitCommand, DiffSide, PrCommand, PrState, PrTarget,
         TaskCommand, WatchArgs,
@@ -15,6 +15,8 @@ use anyhow::{Context as _, Result, bail};
 use bb_api::{Method, PullRequestId, RepoRef, models};
 use serde_json::{Value, json};
 use std::time::Duration;
+
+mod merge;
 
 async fn target(app: &App<'_>, pr: &PrTarget) -> Result<(RepoRef, PullRequestId)> {
     if let Some(value) = &pr.target {
@@ -497,6 +499,7 @@ async fn merge(app: &App<'_>, args: &PrMergeArgs) -> Result<Outcome> {
         ff_only,
         delete_branch,
         message,
+        no_wait,
         timeout,
     } = args;
     let (repo, id) = target(app, pr).await?;
@@ -524,43 +527,9 @@ async fn merge(app: &App<'_>, args: &PrMergeArgs) -> Result<Outcome> {
         app.confirm("Merge the PR and delete its source branch?")
             .await?;
     }
-    let response = app
-        .send(
-            Method::Post,
-            &format!("{path}/merge"),
-            Some(&payload),
-            false,
-        )
-        .await?;
-    if let Some(task) = response.get("task_id").and_then(Value::as_str) {
-        let wait = async {
-            loop {
-                let status: Value = app
-                    .client()
-                    .await?
-                    .resource(&format!("{path}/merge/task-status/{}", encode(task)))
-                    .await?;
-                match status.get("task_status").and_then(Value::as_str) {
-                    Some("SUCCESS") => break,
-                    Some("PENDING") => tokio::time::sleep(Duration::from_secs(2)).await,
-                    other => bail!("merge task {task} failed with status {other:?}"),
-                }
-            }
-            Ok::<_, anyhow::Error>(())
-        };
-        if *timeout == 0 {
-            wait.await?;
-        } else {
-            match tokio::time::timeout(Duration::from_secs(*timeout),wait).await {
-                Ok(result)=>result?,Err(_)=>return Err(Failure{code:"pending",message:format!("merge task {task} may still be running; inspect bb pr view {id} before retrying"),exit:8}.into()),
-            }
-        }
-    }
-    let pr = app.client().await?.pull_request(&repo, id).await?;
-    if !matches!(pr.state, models::PullRequestState::Merged) {
-        bail!("PR is not MERGED; inspect its state before retrying");
-    }
-    Outcome::resource(Kind::PullRequest, pr)
+    let client = app.client().await?;
+    let submission = client.merge_pull_request(&repo, id, &payload).await?;
+    merge::finish(client, &repo, id, submission, *no_wait, *timeout).await
 }
 
 async fn review(app: &App<'_>, args: &PrReviewArgs) -> Result<Outcome> {

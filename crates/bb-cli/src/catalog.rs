@@ -100,6 +100,7 @@ fn output_kind(path: &str, group: &str, verb: &str) -> Kind {
         "pr" if path.contains("comments") => Kind::Action,
         "pr" if path.contains("task") => Kind::Task,
         "pr" if verb == "checks" => Kind::Check,
+        "pr" if verb == "merge" => Kind::Merge,
         "pr" if verb == "status" => Kind::Status,
         "pr" if verb == "checkout" => Kind::Action,
         "pr" if verb == "diff" => Kind::Text,
@@ -346,6 +347,9 @@ fn scope_notes(path: &[String]) -> &'static str {
         }
         "pr view" => {
             "Selecting checks additionally requires repository / read:repository:bitbucket on the source repository."
+        }
+        "pr merge" => {
+            "Exit 0 verifies MERGED by default. --no-wait returns 0 on acceptance. A queued timeout returns the last queue observation on stdout with exit 8."
         }
         "pr checks" | "pr checkout" => {
             "Fork PRs require repository access on their source repository. Checkout additionally requires Git read access."
