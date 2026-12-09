@@ -11,6 +11,7 @@ mod discovery;
 mod favorites;
 mod git;
 mod input;
+mod issue_keys;
 mod jq;
 mod log_cache;
 mod logs;

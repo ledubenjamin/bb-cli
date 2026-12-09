@@ -755,10 +755,14 @@ pub async fn status(app: &App<'_>) -> Result<Outcome> {
         client.pull_requests(repo, &mine, 30),
         client.pull_requests(repo, &assigned, 30)
     )?;
-    Ok(Outcome::new(
+    Outcome::resource(
         Kind::Status,
-        json!({"repository":repo.to_string(),"createdByMe":output::normalize(Kind::PullRequest,serde_json::to_value(created)?)?,"reviewRequested":output::normalize(Kind::PullRequest,serde_json::to_value(review)?)?}),
-    ))
+        output::StatusView {
+            repository: repo.to_string(),
+            created_by_me: created.into_iter().map(Into::into).collect(),
+            review_requested: review.into_iter().map(Into::into).collect(),
+        },
+    )
 }
 pub async fn commit(app: &App<'_>, command: &CommitCommand) -> Result<Outcome> {
     let repo = app.repo().await?;

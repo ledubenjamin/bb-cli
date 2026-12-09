@@ -5,7 +5,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use std::io::{self, Write};
 
-use crate::pipeline_status;
+use crate::{issue_keys, pipeline_status};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -42,9 +42,11 @@ pub enum Kind {
 
 #[derive(Debug, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-struct PrView {
+pub struct PrView {
     number: u64,
     title: String,
+    /// Jira issue keys detected in the source branch, then the title, in first-seen order.
+    issue_keys: Vec<String>,
     body: String,
     state: String,
     native_state: models::PullRequestState,
@@ -77,6 +79,14 @@ enum MergeStatus {
 
 #[derive(Debug, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
+pub struct StatusView {
+    pub repository: String,
+    pub created_by_me: Vec<PrView>,
+    pub review_requested: Vec<PrView>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
 struct MergeView<'a> {
     // Task snapshots can contain only a subset of the ordinary PR fields.
     #[serde(flatten)]
@@ -85,6 +95,18 @@ struct MergeView<'a> {
     queue_rank: Option<u64>,
     queue_status: Option<&'a str>,
 }
+
+#[derive(Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+struct BranchView {
+    // Branch creation also returns native fields beyond the typed list response.
+    #[serde(flatten)]
+    #[schemars(with = "models::Branch")]
+    branch: Value,
+    /// Jira issue keys detected in the branch name, in first-seen order.
+    issue_keys: Vec<String>,
+}
+
 #[derive(Debug, Serialize, JsonSchema)]
 struct Actor {
     uuid: String,
@@ -233,6 +255,7 @@ impl From<models::PullRequest> for PrView {
     fn from(pr: models::PullRequest) -> Self {
         Self {
             number: pr.id,
+            issue_keys: issue_keys::detect(&pr.source.branch.name, Some(&pr.title)),
             title: pr.title,
             body: pr.description,
             state: pr_state(pr.state).into(),
@@ -339,6 +362,13 @@ pub fn normalize(kind: Kind, value: Value) -> Result<Value> {
             serde_json::from_value::<models::PullRequest>(value)
                 .context("invalid pull request response")?,
         ))?,
+        Kind::Branch => {
+            let branch = camel_value(value);
+            let name = branch["name"].as_str().context("missing branch name")?;
+            let issue_keys = issue_keys::detect(name, None);
+            return serde_json::to_value(BranchView { branch, issue_keys })
+                .context("invalid branch response");
+        }
         Kind::Repository => {
             let repo: models::Repository =
                 serde_json::from_value(value).context("invalid repository response")?;
@@ -430,7 +460,8 @@ pub fn schema(kind: Kind) -> Value {
         Kind::Merge => schema_for!(MergeView),
         Kind::Repository => schema_for!(RepoView),
         Kind::User => schema_for!(Actor),
-        Kind::Branch => schema_for!(models::Branch),
+        Kind::Branch => schema_for!(BranchView),
+        Kind::Status => schema_for!(StatusView),
         Kind::Comment => schema_for!(models::Comment),
         Kind::Task => schema_for!(models::Task),
         Kind::Check => schema_for!(models::Check),
@@ -452,9 +483,6 @@ pub fn schema(kind: Kind) -> Value {
         Kind::Auth => schema_for!(AuthView),
         Kind::Text => {
             return json!({"type":"object","properties":{"text":{"type":"string"}},"required":["text"]});
-        }
-        Kind::Status => {
-            return json!({"type":"object","properties":{"createdByMe":{"type":"array"},"reviewRequested":{"type":"array"},"repository":{"type":"string"}}});
         }
         Kind::Config | Kind::RateLimit | Kind::Raw => {
             return json!({"type":"object","additionalProperties":true});

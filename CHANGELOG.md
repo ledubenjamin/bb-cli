@@ -16,6 +16,8 @@
 - Add `bb pr mergeable` to report merge blockers, advisory checks, and queue
   state, with JSON output, watching, and optional expensive-check exclusions.
 - Include available blockers when Bitbucket refuses a pull request merge.
+- PR and branch JSON now includes `issueKeys` detected locally in branch names
+  and PR titles. Use `BB_JIRA_PROJECT_KEYS` to limit matches to known projects.
 
 ## [0.1.3] - 2026-11-10
 
