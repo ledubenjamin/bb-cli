@@ -461,7 +461,10 @@ pub enum QueueCommand {
 pub enum PrCommand {
     /// List pull requests in a repository.
     List(PrListArgs),
-    /// Inspect a pull request; select comments/files/tasks/checks using --json.
+    /// Inspect a pull request and select additional fields with --json.
+    ///
+    /// Name mergeability or mergeQueueEntry to fetch it. With --json '*', both
+    /// fields are null and the CLI loads comments, files, tasks, and checks.
     View(PrViewArgs),
     /// Create a pull request from a branch, including fork branches.
     Create(PrCreateArgs),

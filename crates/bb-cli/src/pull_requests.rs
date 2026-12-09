@@ -8,7 +8,7 @@ use crate::{
         CommentState, CommentsCommand, CommitCommand, DiffSide, PrCommand, PrState, PrTarget,
         TaskCommand, WatchArgs,
     },
-    git,
+    git, merge_queues,
     output::{self, Kind, Outcome},
 };
 use anyhow::{Context as _, Result, bail};
@@ -90,7 +90,8 @@ fn identity(value: &str) -> Value {
 pub async fn execute(app: &App<'_>, command: &PrCommand) -> Result<Outcome> {
     match command {
         PrCommand::List(args) => list(app, args).await,
-        PrCommand::View(args) => view(app, args).await,
+        // Keep the concurrent enrichment futures out of the command dispatcher's stack frame.
+        PrCommand::View(args) => Box::pin(view(app, args)).await,
         PrCommand::Create(args) => create(app, args).await,
         PrCommand::Edit(args) => edit(app, args).await,
         PrCommand::Checkout(args) => checkout(app, args).await,
@@ -194,48 +195,46 @@ async fn view(app: &App<'_>, args: &PrViewArgs) -> Result<Outcome> {
     let (repo, id) = target(app, pr).await?;
     let client = app.client().await?;
     let pr = client.pull_request(&repo, id).await?;
+    anyhow::ensure!(
+        pr.id == id.get(),
+        "Bitbucket returned a different pull request"
+    );
     if *web && !app.cli.dry_run {
         app::open_browser(&format!("{}/pull-requests/{id}", repo.web_url())).await?;
     }
-    let head = pr.source.commit.hash.clone();
-    let source = pr
-        .source
-        .repository
-        .as_ref()
-        .map(|r| r.full_name.parse::<RepoRef>())
-        .transpose()?
-        .unwrap_or_else(|| repo.clone());
-    let wants = |field: &str| {
-        app.cli
-            .json
+    let selection = app.cli.json.as_deref();
+    let named = |field: &str| selection.is_some_and(|s| s.split(',').any(|name| name == field));
+    let wants = |field| selection == Some("*") || named(field);
+    let wants_checks = wants("checks");
+    let source = if wants_checks {
+        pr.source
+            .repository
             .as_ref()
-            .is_some_and(|s| s == "*" || s.split(',').any(|name| name == field))
+            .map(|r| r.full_name.parse::<RepoRef>())
+            .transpose()?
+    } else {
+        None
     };
-    let (comments, files, tasks, checks) = tokio::try_join!(
+    let (comments, files, tasks, checks, mergeability, entry) = tokio::try_join!(
+        read_if(wants("comments"), client.comments(&repo, id, usize::MAX)),
+        read_if(wants("files"), client.diffstat(&repo, id, usize::MAX)),
+        read_if(wants("tasks"), client.tasks(&repo, id, usize::MAX)),
+        read_if(
+            wants_checks,
+            client.checks(
+                source.as_ref().unwrap_or(&repo),
+                &pr.source.commit.hash,
+                usize::MAX
+            ),
+        ),
+        read_if(
+            named("mergeability"),
+            mergeability::fetch(client, &repo, id, bb_api::mergeability::Evaluation::All),
+        ),
         async {
-            if wants("comments") {
-                Ok::<_, anyhow::Error>(Some(client.comments(&repo, id, usize::MAX).await?))
-            } else {
-                Ok(None)
-            }
-        },
-        async {
-            if wants("files") {
-                Ok::<_, anyhow::Error>(Some(client.diffstat(&repo, id, usize::MAX).await?))
-            } else {
-                Ok(None)
-            }
-        },
-        async {
-            if wants("tasks") {
-                Ok::<_, anyhow::Error>(Some(client.tasks(&repo, id, usize::MAX).await?))
-            } else {
-                Ok(None)
-            }
-        },
-        async {
-            if wants("checks") {
-                Ok::<_, anyhow::Error>(Some(client.checks(&source, &head, usize::MAX).await?))
+            if named("mergeQueueEntry") && pr.queued {
+                let branch = pr.destination.branch.name.parse()?;
+                merge_queues::pull_request_entry(client, &repo, id, &branch).await
             } else {
                 Ok(None)
             }
@@ -250,7 +249,21 @@ async fn view(app: &App<'_>, args: &PrViewArgs) -> Result<Outcome> {
     ] {
         outcome.value[field] = output::camel_value(value);
     }
+    // The queue nativeState and check evidence retain Bitbucket's own keys.
+    outcome.value["mergeQueueEntry"] = serde_json::to_value(entry)?;
+    outcome.value["mergeability"] = serde_json::to_value(mergeability)?;
     Ok(outcome)
+}
+
+async fn read_if<T>(
+    selected: bool,
+    read: impl Future<Output = Result<T, bb_api::Error>>,
+) -> Result<Option<T>> {
+    if selected {
+        Ok(Some(read.await?))
+    } else {
+        Ok(None)
+    }
 }
 
 async fn create(app: &App<'_>, args: &PrCreateArgs) -> Result<Outcome> {

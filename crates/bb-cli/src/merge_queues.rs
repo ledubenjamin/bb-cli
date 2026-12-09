@@ -186,6 +186,31 @@ async fn destination_queue(
     matching_queue(client, repo, Some(&branch), None).await
 }
 
+pub(crate) async fn pull_request_entry(
+    client: &Client,
+    repo: &RepoRef,
+    id: PullRequestId,
+    branch: &BranchName,
+) -> Result<Option<QueueEntryView>> {
+    // A second branch match is enough to establish ambiguity, including across pages.
+    let matches = client.merge_queues(repo, Some(branch), 2).await?;
+    let Some(queue) = unique_queue(matches, &format!("{repo} on branch '{branch}'"))? else {
+        return Ok(None);
+    };
+    match client.merge_queue_entry(repo, queue.uuid, id).await {
+        Ok(entry) => {
+            let entry_pr = entry.pullrequest.as_ref().and_then(|pr| pr.id);
+            ensure!(
+                entry_pr.is_none_or(|number| number == id.get()),
+                "Bitbucket returned an entry for a different pull request"
+            );
+            Ok(Some(entry.into()))
+        }
+        Err(error) if error.is_not_found() => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
 async fn matching_queue(
     client: &Client,
     repo: &RepoRef,
@@ -208,6 +233,11 @@ async fn matching_queue(
         use std::fmt::Write;
         write!(scope, " matching {selector:?}")?;
     }
+    unique_queue(matches, &scope)?
+        .ok_or_else(|| anyhow::anyhow!("no matching merge queue for {scope}"))
+}
+
+fn unique_queue(mut matches: Vec<MergeQueue>, scope: &str) -> Result<Option<MergeQueue>> {
     if matches.len() > 1 {
         let names = matches
             .iter()
@@ -215,7 +245,5 @@ async fn matching_queue(
             .collect::<Vec<_>>();
         bail!("multiple merge queues for {scope}: {}", names.join(", "));
     }
-    matches
-        .pop()
-        .ok_or_else(|| anyhow::anyhow!("no matching merge queue for {scope}"))
+    Ok(matches.pop())
 }

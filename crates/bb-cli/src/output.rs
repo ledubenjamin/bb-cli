@@ -5,7 +5,10 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use std::io::{self, Write};
 
-use crate::{issue_keys, pipeline_status};
+use crate::{
+    issue_keys, merge_queues::QueueEntryView, pipeline_status,
+    pull_requests::mergeability::CheckView,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -67,6 +70,8 @@ pub struct PrView {
     files: Option<Vec<models::DiffStat>>,
     tasks: Option<Vec<models::Task>>,
     checks: Option<Vec<models::Check>>,
+    mergeability: Option<Vec<CheckView>>,
+    merge_queue_entry: Option<QueueEntryView>,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -281,6 +286,8 @@ impl From<models::PullRequest> for PrView {
             files: None,
             tasks: None,
             checks: None,
+            mergeability: None,
+            merge_queue_entry: None,
         }
     }
 }
@@ -465,14 +472,14 @@ pub fn schema(kind: Kind) -> Value {
         Kind::Comment => schema_for!(models::Comment),
         Kind::Task => schema_for!(models::Task),
         Kind::Check => schema_for!(models::Check),
-        Kind::MergeabilityCheck => schema_for!(crate::pull_requests::mergeability::CheckView),
+        Kind::MergeabilityCheck => schema_for!(CheckView),
         Kind::File => schema_for!(models::DiffStat),
         Kind::Project => schema_for!(models::Project),
         Kind::Restriction => schema_for!(models::Restriction),
         Kind::Permission => schema_for!(models::Permission),
         Kind::Run => schema_for!(RunView),
         Kind::MergeQueue => schema_for!(bb_api::merge_queues::MergeQueue),
-        Kind::QueueEntry => schema_for!(crate::merge_queues::QueueEntryView),
+        Kind::QueueEntry => schema_for!(QueueEntryView),
         Kind::LogMatch => schema_for!(crate::log_cache::LogMatch),
         Kind::Favorite => schema_for!(crate::favorites::FavoriteView),
         Kind::Skill => schema_for!(crate::skills::SkillView),

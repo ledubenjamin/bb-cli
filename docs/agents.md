@@ -22,7 +22,13 @@ Bare `--json` is field discovery, **including on mutation commands**; it does no
 
 `bb skills show`, `install --agent codex|claude`, `status`, and `remove` manage only the official instructions bundled in the executable. They run without loading Bitbucket configuration or credentials. Installation and removal are idempotent local writes, support dry runs and JSON discovery, and refuse to overwrite local edits. Status returns the destination, versions, and installation state. See [agent skills](skills.md) for scope selection and the conflict behavior.
 
-PRs expose `number`, `title`, `issueKeys`, `body`, `state`, `nativeState`, `isDraft`, `isInMergeQueue`, `headRefName`, `baseRefName`, `headRefOid`, `headRepository`, `baseRepository`, `author`, `reviewers`, `participants`, `url`, `createdAt`, `updatedAt`, and optional `comments`, `files`, `tasks`, `checks`. `isInMergeQueue` reads Bitbucket's native `queued` flag.
+PRs expose `number`, `title`, `issueKeys`, `body`, `state`, `nativeState`, `isDraft`, `isInMergeQueue`, `headRefName`, `baseRefName`, `headRefOid`, `headRepository`, `baseRepository`, `author`, `reviewers`, `participants`, `url`, `createdAt`, `updatedAt`, and optional `comments`, `files`, `tasks`, `checks`, `mergeability`, and `mergeQueueEntry`. `isInMergeQueue` reads Bitbucket's native `queued` flag.
+
+`pr view --json '*'` fetches `comments`, `files`, `tasks`, and `checks`. It emits `mergeability` and `mergeQueueEntry` as `null` without making their requests. Name either field explicitly to fetch it, for example `--json number,isInMergeQueue,mergeability,mergeQueueEntry`.
+
+Named `mergeability` returns the full `pr mergeable` check array. A successful `pr view` read exits 0 for any check result, including blockers, pending checks, or an empty array. A failed named read uses the usual JSON error on stderr. On the mergeability endpoint HTTP 429 yields `rate_limited` and HTTP 500 yields `api_error`, both with exit 1.
+
+Named `mergeQueueEntry` returns one `queue view` entry. If the PR reports `isInMergeQueue: false`, the value is `null` and the CLI skips all queue reads. Otherwise, discovery needs the additional `repository` / `read:repository:bitbucket` scope on the destination repository. An empty branch-filtered queue list or a subsequent HTTP 404 for the individual entry yields `null`. In that case `isInMergeQueue` still describes the original PR read. Multiple matching queues produce an error.
 
 `pr merge` also exposes `mergeStatus` (`accepted`, `queued`, or `merged`), `queueRank`, and `queueStatus`. Rank and status are nullable. A queued timeout returns the PR fields available in the last observation. When `--no-wait` receives a 202 and the follow-up PR read is unavailable, the result contains the PR number and `mergeStatus: accepted`. Selecting an unavailable field returns `null`.
 
@@ -38,7 +44,7 @@ Runs expose `uuid`, `number`, `status`, `conclusion`, `nativeState`, `headBranch
 
 Repositories use `nameWithOwner`, `isPrivate`, `defaultBranch`. Other resources use camelCase field names. Native identities are retained. Permission lists describe explicit assignments at the selected resource, not effective/inherited access.
 
-Unselected enrichments are `null`; selected empty enrichments are `[]`. Full enrichments are provided by `pr view` / `run view`, not list or mutation responses. A normal list has a total item limit (`--limit`, default 30), across all API pages. A dry-run returns an action envelope instead of a resource, so select `--json '*'` or action fields when planning.
+An explicit field list returns only the named properties. Selected collection enrichments on `pr view` and `run view` are `[]` when empty. List and mutation results leave enrichment properties `null`. A normal list has a total item limit (`--limit`, default 30) across all API pages. Read commands such as `pr view` retain their result schema under `--dry-run`. A mutation dry-run returns an action envelope, so select `--json '*'` or action fields when planning.
 
 ```json
 {"operation":"pr create","status":"planned","dryRun":true,"actions":[{"method":"POST","path":"repositories/acme/widgets/pullrequests","body":{"title":"Fix","source":{"branch":{"name":"feature"}},"destination":{"branch":{"name":"main"}},"draft":false,"close_source_branch":false}}]}

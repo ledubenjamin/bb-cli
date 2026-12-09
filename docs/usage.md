@@ -108,6 +108,7 @@ bb pr task create 42 -R acme/widgets --body "Cover the timeout path"
 bb pr checks 42 -R acme/widgets --watch --timeout 300 --json key,state
 bb pr merge 42 -R acme/widgets --strategy rebase_merge --dry-run --json '*'
 bb pr mergeable 42 -R acme/widgets --json type,status,blocking,kind,reason,observed
+bb pr view 42 -R acme/widgets --json number,isInMergeQueue,mergeability,mergeQueueEntry
 bb pr merge 42 -R acme/widgets --squash --delete-branch --yes --json number,state
 bb pr merge 42 -R acme/widgets --no-wait --json number,state,isInMergeQueue,mergeStatus
 
@@ -146,6 +147,8 @@ bb variable list -R acme/widgets --deployment production --json key,secured
 `pr mergeable` exits with 8 for an already queued PR, 1 for a confirmed blocker, or 8 for a pending or unknown required or blocking check, in that order. An empty response list also exits with 8. A failed, nonblocking check is advisory. Exit 0 means no blocker was detected among the returned checks. Bitbucket evaluates additional conditions during the actual merge.
 
 `pr mergeable --watch` polls until exit 0. Set `--interval` and `--timeout` in seconds. At the deadline it prints the last checks and returns their exit code, or 8 if no read finished. `--fail-fast` stops on a confirmed blocker. If Bitbucket refuses a `pr merge`, the CLI includes available blockers in the original error. [Bitbucket mergeability checks](https://developer.atlassian.com/cloud/bitbucket/rest/api-group-pullrequests/#api-repositories-workspace-repo-slug-pullrequests-pull-request-id-mergeability-checks-get)
+
+`pr view` can include the full `pr mergeable` check array (`mergeability`) and a single `queue view` entry (`mergeQueueEntry`). A successful read exits 0 even when a check blocks the merge. When `isInMergeQueue` is false, the entry is `null` and the CLI skips queue discovery. For a queued PR, finding its destination branch's queue requires the additional OAuth scope `repository` or API token scope `read:repository:bitbucket` on the destination repository. If the branch has no queue or the entry has since left, the entry is `null`. [Bitbucket merge queue API](https://developer.atlassian.com/cloud/bitbucket/rest/api-group-merge-queues/)
 
 Git checkout/rebase require a clean working tree and a matching Bitbucket remote. Checkout fetches forks without embedding tokens in URLs, creates `pr/NUMBER` by default, and refuses to overwrite an existing branch. Rebase leaves conflicts for `git rebase --continue` / `--abort` and never pushes. The CLI never force-pushes.
 
@@ -188,7 +191,7 @@ bb api 'repositories/{workspace}/{repo}/pullrequests' -R acme/widgets \
   --paginate --slurp --jq '[.[].values[].id]'
 ```
 
-`--json '*'` selects all documented fields. `pr view` loads comments/files/tasks/checks only when selected; `run view` similarly loads steps. On list and mutation results those enrichment fields are `null`. Prefer explicit selections to avoid extra API calls. `--jq` is embedded through jaq and never launches a process; its JSON subset is documented in the [agent contract](agents.md).
+`--json '*'` returns every documented field. On `pr view` it fetches `comments`, `files`, `tasks`, and `checks`, and returns `null` for `mergeability` and `mergeQueueEntry`. Name either of those two fields to fetch its value. On `run view`, selecting `steps` loads the pipeline steps. List and mutation results leave enrichment fields `null`. Choose individual fields to limit API calls. The embedded jaq engine evaluates `--jq` in the CLI process. [Supported jq filters](agents.md#jq)
 
 Select `issueKeys` on a PR or branch to find Jira keys in its source branch name and, for a PR, its title. The CLI returns distinct keys in first-seen order without contacting Jira. The optional comma-separated `BB_JIRA_PROJECT_KEYS` filter can exclude matches such as `UTF-8`.
 

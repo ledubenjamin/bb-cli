@@ -41,6 +41,7 @@ inject `BB_TOKEN`; there is no plaintext credential fallback.
 bb pr list -R acme/widgets --non-interactive --json number,title,headRefName,issueKeys
 bb schema pr view
 bb pr view 42 -R acme/widgets --non-interactive --json number,title,body,files,checks
+bb pr view 42 -R acme/widgets --non-interactive --json number,isInMergeQueue,mergeability,mergeQueueEntry
 bb pr mergeable 42 -R acme/widgets --json type,status,blocking,kind,reason,isQueued
 bb schema pr create
 bb pr create -R acme/widgets --head feature/checks --base main --title "Improve checks" --body-file description.md --dry-run --json '*'
@@ -55,6 +56,11 @@ the actual merge. `--skip-expensive-checks` gives partial coverage.
 `bb branch list --json name,issueKeys` also covers branches without a PR.
 Set `BB_JIRA_PROJECT_KEYS=APP,OPS` to limit matches to known projects. Treat
 these as text matches. The CLI does not verify issues or links with Jira.
+
+On `pr view`, name `mergeability` for the full check array or `mergeQueueEntry`
+for a single queue entry. A successful read exits 0 even for blockers. A literal
+`--json '*'` leaves both fields `null`. An unqueued PR needs no queue lookup.
+Looking up a queued PR's entry requires repository read access on the destination.
 
 Replace example repositories and IDs with the task's actual values. Put multiline
 descriptions and comments in a UTF-8 file and use `--body-file`; preserve literal
