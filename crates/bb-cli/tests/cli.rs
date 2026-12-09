@@ -20,6 +20,8 @@ use wiremock::{
 mod merge;
 #[path = "cli/merge_queues.rs"]
 mod merge_queues;
+#[path = "cli/mergeability.rs"]
+mod mergeability;
 
 struct Fixture {
     directory: TempDir,
