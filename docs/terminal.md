@@ -30,7 +30,8 @@ When no repository resolves from `-R`, the environment, a context, or Git, the e
 | `Space` in Steps | Expand/collapse a group, or read a step's logs |
 | `Tab` / `Shift+Tab` | Cycle panes inside the active browser or inspector |
 | `1` / `2` / `3` | Select the corresponding pane |
-| `Esc` | Close the top dialog or zoom first; close the inspector and return to Pipelines; clear an active panel filter |
+| `v` in Explore | Cycle the repository pane through Pipelines, Queues, and Pull requests |
+| `Esc` | Close the top dialog or zoom, return from the inspector to the originating list, return from queue entries or PR details to their list, or clear an active panel filter |
 | `*` | Add/remove the selected repository, or the current repository in Inspect, from Favorites |
 | `Ctrl+P` | Quick open: find a repository or project across the current workspace |
 | `F` | Cycle All, Failed, and Running filters over loaded runs |
@@ -54,6 +55,14 @@ Runs are shown newest first. Filters describe the **loaded** run set; `m` discov
 Projects and repositories preview the next column after 250 ms without movement, keeping keyboard focus in the current column. Right or Enter proceeds immediately. In the inspector, moving through Builds previews a different execution without closing the window; moving through Steps previews its logs. Enter or Space expands children, while left/right always changes panes. The first failed step is selected automatically until you choose a step yourself. Escape returns to the last inspected build, retaining the browser context, filters, and list positions.
 
 Lists never scroll when all entries fit. Longer lists scroll only at the viewport edge; resizing and filtering keep the selection visible. Log up/down scrolls the actual text one line at a time and pauses Follow without jumping. Reading positions are remembered per step during the session. Selecting a group shows its context instead of leaving an unrelated step's logs on screen.
+
+## Merge queues and pull requests
+
+Press `v` in Explore to open **Queues** for the selected repository. Choose a configured queue with the arrow keys and press `Enter` to see its current members in rank order. Entries show the available status, PR and validation pipeline. Unranked entries appear last. Press `Enter` on an entry to inspect its pipeline by UUID or build number. `Esc` returns to the same queue entry, then to the queue picker. Bitbucket may omit the pipeline or its identifier while validation is pending. Once a PR leaves a queue, the listing cannot explain its removal.
+
+Press `v` again to list **open pull requests**. Opening a PR shows its title, source branch, and issue keys detected in the branch and title. `BB_JIRA_PROJECT_KEYS` applies the same project filter as `bb pr view`. The detail reads the destination PR's mergeability checks and shows the blockers, pending required checks, or queued state reported by `bb pr mergeable`. Use the arrow or page keys to scroll long details. The separately rate-limited checks endpoint is read only when you open the detail or press `r` there. Moving through the list and background polling do not request checks.
+
+Queue and PR lists follow API pagination up to 10,000 rows. Each list and explicitly opened set of checks has its own snapshot. `--offline` uses the selected cache identity without accessing credentials or HTTP. It distinguishes a missing snapshot from a downloaded empty queue, PR list or check result. An entry's full pipeline must also have been cached to inspect it offline.
 
 ## Favorites and finding repositories
 
@@ -111,4 +120,6 @@ Repository and project metadata use a searchable SQLite catalog under the same a
 
 `bb logs clear --workspace acme` removes that identity's cached logs for the workspace. Navigation metadata and Favorites remain available. `--dry-run --json '*'` previews this local operation. The TUI itself rejects `--dry-run`, `--json`, `--jq`, `--verbose`, and `--non-interactive`; its offline command metadata remains available through `bb schema tui`.
 
-For full online browsing, API tokens need `read:user:bitbucket`, `read:workspace:bitbucket`, `read:project:bitbucket`, `read:repository:bitbucket`, and `read:pipeline:bitbucket`, plus access to the workspace/repositories. OAuth uses the corresponding account, project, repository, and pipeline scopes. See `bb schema tui` for the command contract.
+For online workspace, project, repository and pipeline browsing, API tokens use `read:user:bitbucket`, `read:workspace:bitbucket`, `read:project:bitbucket`, `read:repository:bitbucket`, and `read:pipeline:bitbucket`, plus access to the workspace/repositories. OAuth uses the corresponding account, project, repository, and pipeline scopes. See `bb schema tui` for the command contract.
+
+Queue configuration uses repository read access. Queue entries, open PRs, and merge checks additionally use OAuth `pullrequest` or API token scope `read:pullrequest:bitbucket`. A permission error appears in the affected view. Other repository views remain available according to their own scopes.

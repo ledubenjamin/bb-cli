@@ -568,6 +568,7 @@ impl State {
             ..Finder::default()
         };
         self.repository = None;
+        self.reviews = super::review::Reviews::default();
         self.repositories = Panel::default();
         self.runs = Panel::default();
         self.runs_loading = false;
@@ -577,11 +578,16 @@ impl State {
 
     pub fn open_repository(&mut self, repository: String) -> Vec<Request> {
         self.preview = None;
+        if let Err(error) = self.repository_ref(&repository) {
+            self.notice = Notice::error(error.to_string());
+            return Vec::new();
+        }
         if self.repository.as_ref() == Some(&repository) {
             self.focus = Focus::Runs;
             return Vec::new();
         }
         self.repository = Some(repository.clone());
+        self.reviews = super::review::Reviews::default();
         self.runs = Panel::default();
         self.runs_loading = true;
         self.epoch += 1;

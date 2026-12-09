@@ -8,13 +8,15 @@ use super::state::Focus;
 pub struct Viewport {
     state: ListState,
     pub height: usize,
+    pub max_scroll: usize,
     context: String,
 }
 
 impl Viewport {
     pub fn scroll_to(&mut self, first: usize, length: usize, height: u16, context: &str) -> usize {
         self.prepare(first, length, height, context);
-        let first = first.min(length.saturating_sub(usize::from(height)));
+        self.max_scroll = length.saturating_sub(usize::from(height));
+        let first = first.min(self.max_scroll);
         *self.state.offset_mut() = first;
         first
     }

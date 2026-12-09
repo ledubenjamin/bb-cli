@@ -50,7 +50,7 @@ pub enum Command {
         #[command(subcommand)]
         command: SkillsCommand,
     },
-    /// Browse projects, pipelines, child pipelines, and logs in the terminal.
+    /// Browse repositories, pipelines, logs, merge queues, and pull requests in the terminal.
     Tui(TuiArgs),
     /// Search locally cached pipeline logs.
     Logs {

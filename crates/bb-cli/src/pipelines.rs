@@ -24,8 +24,7 @@ fn run_path(repo: &RepoRef, id: &str) -> Result<String> {
     ))
 }
 
-async fn resolve(app: &App<'_>, repo: &RepoRef, id: &str) -> Result<Run> {
-    let client = app.client().await?;
+pub(crate) async fn resolve_run(client: &bb_api::Client, repo: &RepoRef, id: &str) -> Result<Run> {
     if let Ok(number) = id.parse::<u64>() {
         if number == 0 {
             bail!("build number must be positive");
@@ -63,7 +62,7 @@ pub async fn execute(app: &App<'_>, command: &RunCommand) -> Result<Outcome> {
             Outcome::resource(Kind::Run, runs)
         }
         RunCommand::View { id, log, step, web } => {
-            let run = resolve(app, repo, id).await?;
+            let run = resolve_run(app.client().await?, repo, id).await?;
             if *web {
                 let url = run.links.get("html").map_or_else(
                     || format!("{}/pipelines/results/{}", repo.web_url(), run.build_number),
@@ -99,7 +98,7 @@ pub async fn execute(app: &App<'_>, command: &RunCommand) -> Result<Outcome> {
             }
         }
         RunCommand::Watch { id, watch } => {
-            let run = resolve(app, repo, id).await?;
+            let run = resolve_run(app.client().await?, repo, id).await?;
             watch_run(app, repo, run, watch).await
         }
     }

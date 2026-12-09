@@ -25,6 +25,145 @@ fn identity() -> LogIdentity {
 }
 
 #[tokio::test]
+async fn downloaded_checks_are_scoped_by_account_repository_and_pr() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("logs.sqlite3");
+    let alice = Cache::open(db.clone(), "alice".into(), QUOTA).await?;
+    let bob = Cache::open(db, "bob".into(), QUOTA).await?;
+    let repo: bb_api::RepoRef = "acme/widgets".parse()?;
+    let other = "acme/service".parse()?;
+    let page = ReviewPage::Checks("7".parse()?);
+    let server = MockServer::start().await;
+    let endpoint = "/2.0/repositories/acme/widgets/pullrequests/7/mergeability/checks";
+    Mock::given(path(endpoint)).respond_with(ResponseTemplate::new(200).set_body_json(
+        serde_json::json!({"values":[{"type":"custom_pre_merge_check","status":"FAILED",
+            "blocking":true,"required":true,"check":{"name":"QA review"},"message":"Needs sign-off"}]})
+    )).expect(1).mount(&server).await;
+    let client = Client::builder()
+        .base_url(format!("{}/2.0/", server.uri()))
+        .build()?;
+    let (progress, mut updates) = mpsc::channel(4);
+    let read = async |cache: &Cache, client: Option<&Client>, repo: &bb_api::RepoRef, page| {
+        let Response::Review(ReviewData::Checks(checks)) =
+            reviews::read(cache, client, repo, page, 3, 4, &progress).await?
+        else {
+            bail!("expected merge checks");
+        };
+        Ok::<_, anyhow::Error>(checks)
+    };
+    let live = read(&alice, Some(&client), &repo, page).await?;
+    assert!(!live.cached);
+    assert_eq!(
+        live.page.values[0].message.as_deref(),
+        Some("Needs sign-off")
+    );
+    let offline = read(&alice, None, &repo, page).await?;
+    assert!(offline.cached && offline.page.updated_at > 0);
+    assert_eq!(offline.page.values[0].label(), "QA review");
+    for (cache, repository, page) in [
+        (&bob, &repo, page),
+        (&alice, &other, page),
+        (&alice, &repo, ReviewPage::Checks("8".parse()?)),
+    ] {
+        let missing = read(cache, None, repository, page).await?;
+        assert!(missing.page.values.is_empty());
+        assert_eq!(missing.page.updated_at, 0);
+    }
+    server.verify().await;
+    server.reset().await;
+    Mock::given(path(endpoint))
+        .respond_with(ResponseTemplate::new(429).insert_header("retry-after", "120"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let fallback = read(&alice, Some(&client), &repo, page).await?;
+    let preview = updates.try_recv()?;
+    assert_eq!((preview.epoch, preview.ticket), (3, 4));
+    assert!(
+        fallback.cached
+            && fallback
+                .warning
+                .as_deref()
+                .is_some_and(|s| s.contains("429"))
+    );
+    assert_eq!(fallback.page.values[0].label(), "QA review");
+    Ok(())
+}
+
+#[tokio::test]
+async fn queue_build_number_resolves_exactly_and_can_reopen_offline() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let cache = Cache::open(dir.path().join("logs.sqlite3"), "profile".into(), QUOTA).await?;
+    let repo: bb_api::RepoRef = "acme/widgets".parse()?;
+    let server = MockServer::start().await;
+    let uuid = "{00000000-0000-4000-8000-000000000901}";
+    let previous: Run = serde_json::from_value(serde_json::json!({
+        "uuid": uuid, "build_number": 901, "state": {"name":"PENDING"}
+    }))?;
+    cache
+        .save(
+            EntityKind::Runs,
+            repo.to_string(),
+            std::slice::from_ref(&previous),
+            None,
+        )
+        .await?;
+    Mock::given(path("/2.0/repositories/acme/widgets/pipelines"))
+        .and(query_param("q", "build_number=901"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "values":[{"uuid":uuid,"build_number":901,"state":{"name":"IN_PROGRESS"}}]
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let client = Client::builder()
+        .base_url(format!("{}/2.0/", server.uri()))
+        .build()?;
+    let number = QueueRunId::Build("901".parse()?);
+    assert_eq!(
+        reviews::queue_run(&cache, Some(&client), &repo, number)
+            .await?
+            .run
+            .state
+            .name,
+        "IN_PROGRESS"
+    );
+    cache
+        .save::<Run>(EntityKind::Runs, repo.to_string(), &[], None)
+        .await?;
+    assert_eq!(
+        reviews::queue_run(&cache, None, &repo, number)
+            .await?
+            .run
+            .uuid,
+        uuid
+    );
+    let missing = reviews::queue_run(&cache, None, &"acme/other".parse()?, number).await;
+    assert!(missing.is_err_and(|error| error.to_string().contains("not been cached")));
+    let uuid = uuid::Uuid::new_v4();
+    let previous = Run {
+        uuid: uuid.to_string(),
+        ..previous
+    };
+    cache
+        .save(
+            EntityKind::Runs,
+            format!("{repo}:{uuid}"),
+            &[previous],
+            None,
+        )
+        .await?;
+    assert_eq!(
+        reviews::queue_run(&cache, None, &repo, QueueRunId::Uuid(uuid))
+            .await?
+            .run
+            .build_number,
+        901
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn unknown_length_full_response_replaces_an_older_longer_log() -> Result<()> {
     let directory = tempfile::tempdir()?;
     let cache = Cache::open(directory.path().join("logs.db"), "account".into(), QUOTA).await?;

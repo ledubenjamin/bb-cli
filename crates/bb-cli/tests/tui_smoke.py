@@ -27,6 +27,13 @@ log = ("build output\n" * 6500 + "\x1b[31mCOMPILATION_ERROR échec compilation\x
 requests = []
 search_requests = []
 screens = {}
+queue_main = "11111111-1111-4111-8111-111111111111"
+queue_release = "22222222-2222-4222-8222-222222222222"
+queue_empty = "33333333-3333-4333-8333-333333333333"
+checked_pr = "/2.0/repositories/acme/service/pullrequests/41/mergeability/checks"
+review_prefix = "/2.0/repositories/acme/service"
+slow_pr = f"{review_prefix}/pullrequests/42/mergeability/checks"
+release_checks = threading.Event()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -63,6 +70,46 @@ class Handler(BaseHTTPRequestHandler):
                 value = {"values": [repository] if search in "acme/service applications app" else []}
                 if search == "service":
                     value["next"] = f"http://127.0.0.1:{self.server.server_port}/2.0/repositories/acme?" + urlencode({"q": query, "page": "2"})
+        elif path == f"{review_prefix}/merge-queues":
+            if params.get("page") == ["2"]:
+                value = {"values": [{"uuid": queue_release, "name": "Release train", "state": "ACTIVE"},
+                                    {"uuid": queue_empty, "name": "Empty train", "state": "ACTIVE"}]}
+            else:
+                value = {"values": [{"uuid": queue_main, "name": "Main queue", "state": "ACTIVE"}],
+                         "next": f"http://127.0.0.1:{self.server.server_port}{path}?page=2"}
+        elif path == f"{review_prefix}/merge-queues/{queue_main}/queue":
+            status, value = 403, {"error": {"message": "Missing queue entry permission"}}
+        elif path == f"{review_prefix}/merge-queues/{queue_empty}/queue":
+            value = {"values": []}
+        elif path == f"{review_prefix}/merge-queues/{queue_release}/queue":
+            run = next(run for run in runs.values() if run["build_number"] == 180)
+            value = {"values": [
+                {"rank": 2, "pullrequest": {"title": "Waiting for validation"}},
+                {"rank": 1, "status": "TESTING", "pullrequest": {"id": 41, "title": "Release validation"},
+                 "pipeline": {"uuid": run["uuid"], "build_number": run["build_number"], "state": run["state"]}},
+                {},
+            ]}
+        elif path == f"{review_prefix}/pullrequests":
+            assert query == 'state = "OPEN"', query
+            value = {"values": [
+                {"id": n, "state": "OPEN", "title": f"OPS-{n} release review",
+                 "source": {"branch": {"name": f"feature/APP-{n}"}},
+                 "destination": {"branch": {"name": "main"}}}
+                for n in (41, 42)
+            ]}
+        elif path == slow_pr:
+            release_checks.wait(timeout=5)
+            value = {"values": [{"type": "git_mergeability_check", "status": "FAILED",
+                                 "required": True, "blocking": True, "reason": "Obsolete detail"}]}
+        elif path == checked_pr:
+            value = {"values": [
+                {"type": "git_mergeability_check", "status": "FAILED", "required": True,
+                 "blocking": True, "reason": "conflicts"},
+                {"type": "custom_pre_merge_check", "status": "FAILED", "required": True,
+                 "blocking": True, "check": {"name": "QA approval"}, "message": "Release sign-off needed"},
+                {"type": "custom_pre_merge_check", "status": "FAILED", "required": False,
+                 "blocking": False, "check": {"name": "Advisory only"}},
+            ]}
         elif path.endswith("/pipelines"):
             if "PARENT_STEP" in parsed.query:
                 value = {"values": [run for run in runs.values() if run["trigger"]["name"] == "PARENT_STEP"]}
@@ -155,6 +202,86 @@ def finish(master, slave, original, process, code):
     os.close(master)
     os.close(slave)
     screens.pop(master, None)
+
+
+def review_views(env, offline):
+    args = ["-R", "acme/service"]
+    if offline:
+        args.append("--offline")
+    master, slave, original, process = launch(env, args)
+    try:
+        wait_text(master, process, "› Pipelines")
+        if not offline:
+            assert not any("/merge-queues" in p or "/pullrequests" in p for p in requests)
+        os.write(master, b"v")
+        wait_text(master, process, "Release train")
+        os.write(master, b"\r")
+        wait_text(master, process, "No cached data for this view" if offline else "read:pullrequest:bitbucket")
+        os.write(master, b"\x1b")
+        wait_text(master, process, "› Queues")
+        os.write(master, b"\x1b[F\r")
+        wait_text(master, process, "No current queue entries")
+        os.write(master, b"\x1b")
+        wait_text(master, process, "› Empty train")
+        os.write(master, b"k\r")
+        wait_text(master, process, "Waiting for validation")
+        screen = screens[master].text()
+        assert screen.index("1. TESTING") < screen.index("2. Unknown status") < screen.index("Unranked"), screen
+        assert "PR #41  Pipeline #180" in screen, screen
+        os.write(master, b"j\r")
+        wait_text(master, process, "No pipeline assigned to this entry")
+        os.write(master, b"k\r")
+        wait_text(master, process, "Pipeline inspector · acme/service · #180")
+        os.write(master, b"\x1b")
+        wait_text(master, process, "› Queue entries · Release train")
+        assert "› 1. TESTING" in screens[master].text()
+        before_checks = [p for p in requests if p.endswith("/mergeability/checks")]
+        if not offline:
+            assert before_checks == [], before_checks
+        os.write(master, b"v")
+        wait_text(master, process, "OPS-42 release review")
+        os.write(master, b"j")
+        wait_text(master, process, "› #42")
+        # Let an accidental cursor-preview debounce expire.
+        time.sleep(0.35)
+        os.write(master, b"k")
+        wait_text(master, process, "› #41")
+        assert [p for p in requests if p.endswith("/mergeability/checks")] == before_checks
+        if not offline:
+            os.write(master, b"j\r")
+            wait_until(lambda: slow_pr in requests)
+            os.write(master, b"\x1b")
+            wait_text(master, process, "› #42")
+            os.write(master, b"k")
+            wait_text(master, process, "› #41")
+        os.write(master, b"\r")
+        wait_text(master, process, "conflicts")
+        release_checks.set()
+        screen = screens[master].text()
+        for expected in ("Issue keys: APP-41, OPS-41", "feature/APP-41", "Merge blockers", "QA approval", "Release sign-off needed"):
+            assert expected in screen, screen
+        assert "Advisory only" not in screen
+        expected_checks = before_checks if offline else before_checks + [slow_pr, checked_pr]
+        assert [p for p in requests if p.endswith("/mergeability/checks")] == expected_checks
+        # The minimum supported size shows one pane and can scroll to the last blocker.
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 12, 40, 0, 0))
+        process.send_signal(signal.SIGWINCH)
+        wait_text(master, process, "3 Pull requests")
+        os.write(master, b"\x1b[F")
+        wait_text(master, process, "needed")
+        os.write(master, b"\x1b")
+        wait_text(master, process, "› #41")
+        if offline:
+            os.write(master, b"j\r")
+            wait_text(master, process, "Source: feature/APP-42")
+            os.write(master, b"\x1b[F")
+            wait_text(master, process, "Merge checks have not been cached")
+        os.write(master, b"q")
+        finish(master, slave, original, process, 0)
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait()
 
 
 try:
@@ -254,7 +381,26 @@ try:
         assert b"178" in result.stdout.splitlines(), result.stdout
         assert 'default_workspace = "acme"' in Path(directory, "config.toml").read_text()
         assert 'repository = "acme/service"' in Path(directory, "config.toml").read_text()
+        review_views(env, offline=False)
         before = len(requests)
+        # An invalid token type would fail if offline mode attempted authentication.
+        review_views(dict(env, BB_TOKEN_TYPE="unused-offline", NO_COLOR="1"), offline=True)
+        # A profile with no stored credential can browse offline without seeing the token's data.
+        with Path(directory, "config.toml").open("a") as config:
+            config.write('\n[profiles.offline]\ntoken_type = "oauth"\n[contexts.offline]\nprofile = "offline"\n')
+        isolated_env = {k: v for k, v in env.items() if k != "BB_TOKEN"}
+        master, slave, original, process = launch(isolated_env, ["--offline", "--context", "offline", "-R", "acme/service"])
+        try:
+            wait_text(master, process, "OFFLINE")
+            os.write(master, b"v")
+            wait_text(master, process, "No cached data for this view")
+            assert "Release train" not in screens[master].text()
+            os.write(master, b"q")
+            finish(master, slave, original, process, 0)
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
         master, slave, original, process = launch(env, ["--offline"])
         try:
             wait_text(master, process, "Favorites")
@@ -304,7 +450,7 @@ try:
                     process.kill()
                     process.wait()
         assert len(requests) == before, "Offline mode performed an HTTP request"
-        print(f"TUI navigation, child logs, favorites, quick/contextual search, pagination, default workspace, resize, q/Ctrl+C/SIGINT and offline checks passed; input response {response_ms} ms")
+        print(f"TUI navigation, queue and PR views, child logs, favorites, quick/contextual search, pagination, default workspace, resize, q/Ctrl+C/SIGINT and offline checks passed; input response {response_ms} ms")
 finally:
     server.shutdown()
     server.server_close()

@@ -398,6 +398,12 @@ async fn terminal_contract_and_local_log_commands_require_no_api() -> Result<()>
     let fixture = Fixture::new().await?;
     let terminal = data(&fixture.run(&["schema", "tui"]).await?, 0)?;
     assert_eq!(terminal["interactive"], true);
+    assert!(
+        terminal["scopeNotes"]
+            .as_str()
+            .context("terminal scope notes")?
+            .contains("read:pullrequest:bitbucket")
+    );
     assert!(terminal["dryRunOutputSchema"].is_null());
     let search = data(&fixture.run(&["schema", "logs", "search"]).await?, 0)?;
     assert_eq!(search["apiTokenScopes"], json!([]));

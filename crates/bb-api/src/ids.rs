@@ -121,6 +121,24 @@ pub struct RepoRef {
 }
 
 impl RepoRef {
+    /// Parses the literal `workspace/slug` from a Bitbucket repository's `full_name`.
+    /// A `.git` suffix is part of the slug here. Use `FromStr` for a clone URL.
+    ///
+    /// # Errors
+    /// Returns an error for clone URLs, missing segments, or invalid identifiers.
+    pub fn from_full_name(name: &str) -> Result<Self, Error> {
+        let (workspace, slug) = name
+            .split_once('/')
+            .ok_or_else(|| Error::invalid("repository must be workspace/repository"))?;
+        if workspace.starts_with("git@bitbucket.org:") || !segment(slug) {
+            return Err(Error::invalid("invalid repository slug"));
+        }
+        Ok(Self {
+            workspace: workspace.parse()?,
+            slug: slug.to_owned(),
+        })
+    }
+
     /// Returns the workspace.
     #[must_use]
     pub fn workspace(&self) -> &Workspace {
@@ -168,17 +186,7 @@ impl FromStr for RepoRef {
         } else {
             value.to_owned()
         };
-        let path = path.strip_suffix(".git").unwrap_or(&path);
-        let (workspace, slug) = path
-            .split_once('/')
-            .ok_or_else(|| Error::invalid("repository must be workspace/repository"))?;
-        if !segment(slug) {
-            return Err(Error::invalid("invalid repository slug"));
-        }
-        Ok(Self {
-            workspace: workspace.parse()?,
-            slug: slug.to_owned(),
-        })
+        Self::from_full_name(path.strip_suffix(".git").unwrap_or(&path))
     }
 }
 impl TryFrom<String> for RepoRef {

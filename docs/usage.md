@@ -89,7 +89,7 @@ See the [terminal guide](terminal.md) for navigation, account isolation, offline
 | `project` | list, view, create, edit, delete |
 | `perms repo`, `perms project KEY` | list, grant, revoke, for users or groups |
 | `run` | list, view, watch; `view --log` streams step logs |
-| `tui` | Favorites, quick search, projects, repositories, pipeline trees, and logs; `--offline` uses the cache |
+| `tui` | Favorites, quick search, pipelines, logs, merge queues, and pull requests. Press `v` to switch repository views. `--offline` uses the cache |
 | `logs` | search locally downloaded logs, clear a workspace's cached logs |
 | `workflow` | run default/custom pipelines on branches or tags |
 | `variable` | list, get, set, delete at repository/workspace/deployment scope |

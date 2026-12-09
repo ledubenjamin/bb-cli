@@ -9,12 +9,12 @@ use bb_api::{
     mergeability::{CheckDetails, Evaluation, MergeQueue, MergeabilityCheck},
 };
 use schemars::JsonSchema;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{collections::BTreeMap, time::Duration};
 
 /// The selectable fields shared by consumers of mergeability checks.
-#[derive(Debug, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct CheckView {
     #[serde(rename = "type")]
@@ -123,7 +123,7 @@ impl CheckView {
             .unwrap_or(&self.check_type)
     }
 
-    fn human_row(&self) -> Result<String> {
+    pub(crate) fn human_row(&self) -> Result<String> {
         let impact = if self.is_queued == Some(true) {
             "already queued"
         } else if self.blocking {

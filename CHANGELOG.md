@@ -4,6 +4,9 @@
 
 ### Added
 
+- In `bb tui`, press `v` to browse merge queues and open pull requests. Open a
+  queue entry's pipeline or inspect a PR's merge blockers and detected issue keys.
+  Downloaded lists and PR checks are also available with `--offline`.
 - `bb pr merge --strategy NAME` accepts all six Bitbucket Cloud merge strategies,
   including `squash_fast_forward`, `rebase_fast_forward`, and `rebase_merge`.
 - `bb pr merge` follows Bitbucket's asynchronous task link, reports queue rank

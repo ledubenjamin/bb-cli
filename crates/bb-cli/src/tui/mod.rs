@@ -3,6 +3,7 @@
 mod browse;
 mod keys;
 mod navigation;
+mod review;
 mod service;
 mod state;
 mod tree;
@@ -230,6 +231,7 @@ impl<'a> Scheduler<'a> {
             Request::Find { .. } => !state.find_is_current(request),
             Request::Log { .. } => !state.log_is_current(request),
             Request::Search { .. } => !state.search_is_current(request),
+            Request::Review { .. } | Request::QueueRun { .. } => !state.review_is_current(request),
             _ => false,
         });
     }
@@ -389,6 +391,7 @@ async fn event_loop(
                 let Some(event) = event else { return scheduler.flush_preferences(state, &mut input).await; };
                 match event.context("cannot read terminal input")? {
                     Event::Key(key) if key.kind != KeyEventKind::Release => {
+                        state.reviews.scroll = state.reviews.scroll.min(view.runs.max_scroll);
                         let (exit, requests) = state.key(key, view.page_size(state.focus));
                         if let Some(code) = exit {
                             if code == 0 {

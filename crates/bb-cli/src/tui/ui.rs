@@ -18,6 +18,8 @@ use crate::discovery::{CatalogItem, CatalogKind};
 use crate::log_cache::{clean_inline, now};
 use crate::pipeline_status::Status;
 
+mod reviews;
+
 #[derive(Debug, Clone, Copy)]
 pub struct Theme {
     pub accent: Style,
@@ -136,8 +138,14 @@ pub fn draw(frame: &mut Frame<'_>, state: &State, view: &mut View, active: usize
     );
     frame.render_widget(Paragraph::new(vec![title, Line::from(breadcrumb)]), header);
     explore(frame, content, state, view, theme);
+    let review_error = (state.focused(Focus::Runs) && state.notice.text().is_empty())
+        .then_some(state.reviews.error.as_deref())
+        .flatten();
     frame.render_widget(
-        Paragraph::new(clean_inline(state.notice.text())).style(if state.notice.is_error() {
+        Paragraph::new(clean_inline(
+            review_error.unwrap_or_else(|| state.notice.text()),
+        ))
+        .style(if review_error.is_some() || state.notice.is_error() {
             theme.error
         } else {
             theme.accent
@@ -145,11 +153,22 @@ pub fn draw(frame: &mut Frame<'_>, state: &State, view: &mut View, active: usize
         notice,
     );
     let hint = if state.screen() == Screen::Explore {
-        if state.focus == Focus::Runs {
-            " ↑↓ Select  ←→ Pane  Enter Inspect  F Filter  ? Help\n Ctrl+P Quick open  * Favorite  L Search logs  w Workspace  q Quit"
+        if state.focus == Focus::Runs
+            && matches!(
+                state.reviews.page,
+                Some(super::review::ReviewPage::Checks(_))
+            )
+        {
+            " ↑↓ Scroll  Esc PR list  v View  ? Help\n ←→ Pane  r Refresh checks  q Quit"
+        } else if state.focus == Focus::Runs && state.reviews.page.is_some() {
+            " v View  Enter Open  Esc Back  ? Help\n ↑↓ Select  ←→ Pane  r Refresh  q Quit"
+        } else if state.focus == Focus::Runs {
+            " ↑↓ Select  v View  Enter Inspect  F Filter  ? Help\n Ctrl+P Quick open  * Favorite  L Search logs  w Workspace  q Quit"
         } else {
-            " ↑↓ Select  ←→ Pane  / Find  * Favorite  ? Help\n Ctrl+P Quick open  w Workspace  m More  q Quit"
+            " ↑↓ Select  ←→ Pane  / Find  v View  ? Help\n Ctrl+P Quick open  * Favorite  w Workspace  m More  q Quit"
         }
+    } else if state.reviews.page.is_some() {
+        " Inspector open · Esc returns to queue entries\n Ctrl+P Quick open  w Workspace  ? Help  q Quit"
     } else {
         " Inspector open · Esc returns to Pipelines\n Ctrl+P Quick open  w Workspace  ? Help  q Quit"
     };
@@ -181,14 +200,30 @@ fn explore(frame: &mut Frame<'_>, area: Rect, state: &State, view: &mut View, th
         .split(area);
         projects(frame, columns[0], state, &mut view.projects, theme);
         repositories(frame, columns[1], state, &mut view.repositories, theme);
-        runs(frame, columns[2], state, &mut view.runs, Focus::Runs, theme);
+        repository_view(frame, columns[2], state, &mut view.runs, theme);
     } else {
         let [tabs, body] =
             Layout::vertical([Constraint::Length(1), Constraint::Min(1)]).areas(area);
         let labels = [
             (Focus::Projects, "1 Projects"),
-            (Focus::Repositories, "2 Repositories"),
-            (Focus::Runs, "3 Pipelines"),
+            (
+                Focus::Repositories,
+                if area.width < 46 {
+                    "2 Repos"
+                } else {
+                    "2 Repositories"
+                },
+            ),
+            (
+                Focus::Runs,
+                match state.reviews.page {
+                    None => "3 Pipelines",
+                    Some(
+                        super::review::ReviewPage::Queues | super::review::ReviewPage::Entries(_),
+                    ) => "3 Queues",
+                    Some(_) => "3 Pull requests",
+                },
+            ),
         ];
         frame.render_widget(
             Paragraph::new(Line::from(
@@ -211,8 +246,22 @@ fn explore(frame: &mut Frame<'_>, area: Rect, state: &State, view: &mut View, th
         match state.focus {
             Focus::Projects => projects(frame, body, state, &mut view.projects, theme),
             Focus::Repositories => repositories(frame, body, state, &mut view.repositories, theme),
-            _ => runs(frame, body, state, &mut view.runs, Focus::Runs, theme),
+            _ => repository_view(frame, body, state, &mut view.runs, theme),
         }
+    }
+}
+
+fn repository_view(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    state: &State,
+    viewport: &mut Viewport,
+    theme: Theme,
+) {
+    if let Some(page) = state.reviews.page {
+        reviews::draw(frame, area, state, page, viewport, theme);
+    } else {
+        runs(frame, area, state, viewport, Focus::Runs, theme);
     }
 }
 
@@ -858,7 +907,7 @@ fn modal(frame: &mut Frame<'_>, area: Rect, state: &State, view: &mut View, them
         Modal::None => {}
         Modal::QuickOpen => quick_open(frame, area, state, &mut view.quick, theme),
         Modal::Help => {
-            let text = "Navigation\n  ↑↓ / jk Select and preview   ←→ / hl Previous/next pane\n  Enter Open   Tab / Shift+Tab Cycle panes\n  Ctrl+P Quick open (Tab Repositories / Projects)\n  * Favorite   / Find in Projects / Repositories\n  F Filter loaded builds   m More   w Workspace   r Refresh\nPipeline inspector: Builds → Steps → Logs\n  ↑↓ Preview builds/steps, scroll logs   ←→ Change pane\n  Enter/Space Expand children   e/E Failed step\n  Shift+←→ Pan logs   f Follow   z Zoom\n  PgUp/PgDn Page   Home/End Start/Tail\nLogs\n  L Search logs anywhere   / Search in inspector\n  Tab Scope   Enter Search/Open   n/N Next/previous hit\n  Searches downloaded portions only (3–1024 characters).\n  Esc Close top window / clear filter   q Quit   Ctrl+C Interrupt\nUpdated/Cached times show data freshness, not build duration.\nOffline: cached results only. Logs: 7 days, 500 MiB.";
+            let text = "Navigation\n  v Pipelines / Queues / Pull requests\n  Enter Open queue, pipeline or PR checks\n  Esc Back to entries, queues or PR list\n  ↑↓ / jk Select and preview   ←→ / hl Previous/next pane\n  Enter Open   Tab / Shift+Tab Cycle panes\n  Ctrl+P Quick open (Tab Repositories / Projects)\n  * Favorite   / Find in Projects / Repositories\n  F Filter loaded builds   m More   w Workspace   r Refresh\nPipeline inspector: Builds → Steps → Logs\n  ↑↓ Preview builds/steps, scroll logs   ←→ Change pane\n  Enter/Space Expand children   e/E Failed step\n  Shift+←→ Pan logs   f Follow   z Zoom\n  PgUp/PgDn Page   Home/End Start/Tail\nLogs\n  L Search logs anywhere   / Search in inspector\n  Tab Scope   Enter Search/Open   n/N Next/previous hit\n  Searches downloaded portions only (3–1024 characters).\n  Esc Close top window / clear filter   q Quit   Ctrl+C Interrupt\nUpdated/Cached times show data freshness, not build duration.\nOffline: cached results only. Logs: 7 days, 500 MiB.";
             frame.render_widget(
                 Paragraph::new(text).block(panel("Keyboard help · Esc Close", true, theme)),
                 area,
